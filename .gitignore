@@ -1,0 +1,34 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+dist/
+
+# Bí mật và cấu hình máy
+.env
+*.local
+*.gguf
+training/data/
+
+# Dữ liệu và kết quả sinh ra
+data/raw/*
+data/outputs/*
+experiments/runs/*
+!data/raw/.gitkeep
+!data/outputs/.gitkeep
+!experiments/runs/.gitkeep
+
+# Cơ sở dữ liệu và log
+*.db
+*.sqlite3
+*.log
+
+# Hệ điều hành và công cụ
+.DS_Store
+Thumbs.db
+.ipynb_checkpoints/

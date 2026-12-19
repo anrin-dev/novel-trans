@@ -1,0 +1,17 @@
+Translate the English text below into natural Vietnamese.
+
+Translate faithfully. Preserve the meaning, tone, names, and paragraph order. Do not add information that is not present in the source.
+
+Each paragraph begins with an identifier such as [P0001]. Preserve every identifier exactly as written, once, at the beginning of its corresponding translated paragraph. Do not translate or alter identifiers. Keep one output paragraph for each input paragraph.
+
+Return only the translated paragraphs with their identifiers. Do not include explanations, notes, a glossary, or an evaluation.
+
+Knowledge base
+
+Characters:
+
+Relationships:
+
+Vietnamese forms of address:
+
+Source:
