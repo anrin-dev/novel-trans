@@ -23,6 +23,13 @@ const EXTRACTION_FIELDS = [
   { key: "glossary", label: "Thuật ngữ" },
 ];
 
+const BOOK_GENRES = [
+  { value: "general", label: "Chung" },
+  { value: "xianxia", label: "Tiên hiệp" },
+  { value: "fantasy_scifi", label: "Fantasy / Sci-fi" },
+  { value: "modern", label: "Hiện đại" },
+];
+
 const emptyContext = () =>
   Object.fromEntries(CONTEXT_FIELDS.map(({ key }) => [key, ""]));
 
@@ -56,10 +63,13 @@ function formatContextNotes(values) {
     .join("\n\n");
 }
 
-function formatExtractedContext(values) {
+function formatExtractedContext(values, selectedItems) {
   return EXTRACTION_FIELDS
     .map(({ key, label }) => {
-      const entries = Array.isArray(values?.[key]) ? values[key].filter(Boolean) : [];
+      const entries = Array.isArray(values?.[key])
+        ? values[key].filter((entry, index) => selectedItems?.[key]?.[index] && entry.trim())
+          .map((entry) => entry.trim())
+        : [];
       return entries.length ? `${label}:\n${entries.join("\n")}` : "";
     })
     .filter(Boolean)
@@ -154,6 +164,7 @@ function App() {
   const [bookTitle, setBookTitle] = useState("");
   const [chapterTitle, setChapterTitle] = useState("");
   const [sourceText, setSourceText] = useState("");
+  const [newBookGenre, setNewBookGenre] = useState("general");
   const [chapterInsertPosition, setChapterInsertPosition] = useState("end");
   const [newContext, setNewContext] = useState(emptyContext);
   const [bookContextFields, setBookContextFields] = useState(emptyContext);
@@ -162,6 +173,7 @@ function App() {
   const [savedBookContextEdit, setSavedBookContextEdit] = useState(null);
   const [savedChapterContextEdit, setSavedChapterContextEdit] = useState(null);
   const [contextExtraction, setContextExtraction] = useState(null);
+  const [selectedExtractionItems, setSelectedExtractionItems] = useState({});
   const [loadingBooks, setLoadingBooks] = useState(false);
   const [loadingChapters, setLoadingChapters] = useState(false);
   const [loadingBookContext, setLoadingBookContext] = useState(false);
@@ -240,6 +252,13 @@ function App() {
     hasSavedTranslation &&
     !translationDirty;
   const canExportBook = exportableChapters.length > 0 && !translationDirty;
+  const hasSelectedExtractionItems = contextExtraction
+    ? EXTRACTION_FIELDS.some(({ key }) =>
+        (contextExtraction[key] ?? []).some(
+          (entry, index) => selectedExtractionItems[key]?.[index] && entry.trim(),
+        ),
+      )
+    : false;
   const effectiveContextPreview = [
     bookContextNotesToSave.trim() &&
       `[Book-level context — applies across the book]\n${bookContextNotesToSave.trim()}`,
@@ -343,6 +362,7 @@ function App() {
     setError("");
     setContextTab("book");
     setContextExtraction(null);
+    setSelectedExtractionItems({});
     setExtractingContext(false);
     chapterContextSaveRef.current += 1;
     translationSaveRef.current += 1;
@@ -412,11 +432,12 @@ function App() {
     try {
       const created = await api("/books", {
         method: "POST",
-        body: JSON.stringify({ title }),
+        body: JSON.stringify({ title, genre: newBookGenre }),
       });
       setBooks((current) => [created, ...current]);
       setSelectedBookId(String(created.id));
       setBookTitle("");
+      setNewBookGenre("general");
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -504,11 +525,37 @@ function App() {
     }
   }
 
-  function changeExtractedContext(key, value) {
+  function changeExtractedContextItem(key, index, value) {
     setContextExtraction((current) => ({
       ...current,
-      [key]: value.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean),
+      [key]: current[key].map((entry, itemIndex) =>
+        itemIndex === index ? value : entry,
+      ),
     }));
+  }
+
+  function toggleExtractedContextItem(key, index) {
+    setSelectedExtractionItems((current) => ({
+      ...current,
+      [key]: current[key].map((selected, itemIndex) =>
+        itemIndex === index ? !selected : selected,
+      ),
+    }));
+  }
+
+  function selectAllExtractedContextItems(selected) {
+    if (!contextExtraction) return;
+    setSelectedExtractionItems(Object.fromEntries(
+      EXTRACTION_FIELDS.map(({ key }) => [
+        key,
+        (contextExtraction[key] ?? []).map(() => selected),
+      ]),
+    ));
+  }
+
+  function dismissContextExtraction() {
+    setContextExtraction(null);
+    setSelectedExtractionItems({});
   }
 
   async function extractChapterContext() {
@@ -523,6 +570,12 @@ function App() {
         body: JSON.stringify({ source_text: selectedChapter.source_text }),
       });
       setContextExtraction(result);
+      setSelectedExtractionItems(Object.fromEntries(
+        EXTRACTION_FIELDS.map(({ key }) => [
+          key,
+          (result[key] ?? []).map(() => false),
+        ]),
+      ));
       setContextOpen(true);
     } catch (requestError) {
       if (selectedBookIdRef.current === bookId) setError(requestError.message);
@@ -532,14 +585,14 @@ function App() {
   }
 
   async function saveExtractedContext() {
-    if (!contextExtraction) return;
+    if (!contextExtraction || !hasSelectedExtractionItems) return;
     const contextNotes = [
       savedBookContextNotes.trim(),
       bookContextNotesDraft.trim(),
-      formatExtractedContext(contextExtraction),
+      formatExtractedContext(contextExtraction, selectedExtractionItems),
     ].filter(Boolean).join("\n\n");
     const saved = await saveBookContext(null, contextNotes);
-    if (saved) setContextExtraction(null);
+    if (saved) dismissContextExtraction();
   }
 
   async function saveContext(event) {
@@ -1023,6 +1076,16 @@ function App() {
             </div>
             <form className="new-book-form" onSubmit={submitBook}>
               <label className="visually-hidden" htmlFor="book-title">Tên sách mới</label>
+              <label className="visually-hidden" htmlFor="book-genre">Thể loại sách</label>
+              <select
+                id="book-genre"
+                onChange={(event) => setNewBookGenre(event.target.value)}
+                value={newBookGenre}
+              >
+                {BOOK_GENRES.map(({ value, label }) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
               <input
                 autoComplete="off"
                 id="book-title"
@@ -1471,26 +1534,62 @@ function App() {
                       <p className="eyebrow">AI CONTEXT SCAN</p>
                       <h3>Xem trước ngữ cảnh</h3>
                     </div>
-                    <span className="save-notice">Có thể chỉnh sửa trước khi lưu</span>
+                    <span className="save-notice">Chờ duyệt trước khi áp dụng</span>
                   </div>
-                  <div className="context-fields">
-                    {EXTRACTION_FIELDS.map(({ key, label }) => (
-                      <label className="field-block" htmlFor={`extraction-${key}`} key={key}>
-                        <span>{label}</span>
-                        <textarea
-                          id={`extraction-${key}`}
-                          onChange={(event) => changeExtractedContext(key, event.target.value)}
-                          rows={2}
-                          value={(contextExtraction[key] ?? []).join("\n")}
-                        />
-                      </label>
-                    ))}
+                  <p className="extraction-pending-note">
+                    Các gợi ý chưa được lưu. Xem và chọn riêng từng mục muốn đưa vào ngữ cảnh sách.
+                  </p>
+                  <div className="extraction-controls">
+                    <button className="secondary-button" onClick={() => selectAllExtractedContextItems(true)} type="button">
+                      Chọn tất cả
+                    </button>
+                    <button className="secondary-button" onClick={() => selectAllExtractedContextItems(false)} type="button">
+                      Bỏ chọn tất cả
+                    </button>
+                  </div>
+                  <div className="extraction-groups">
+                    {!EXTRACTION_FIELDS.some(({ key }) => (contextExtraction[key] ?? []).length > 0) && (
+                      <p className="empty-note">AI không đề xuất mục ngữ cảnh nào cho chương này.</p>
+                    )}
+                    {EXTRACTION_FIELDS.map(({ key, label }) => {
+                      const entries = contextExtraction[key] ?? [];
+                      if (!entries.length) return null;
+                      return (
+                        <section className="extraction-group" key={key}>
+                          <h4>{label}</h4>
+                          <div className="extraction-items">
+                            {entries.map((entry, index) => {
+                              const checkboxId = `extraction-${key}-${index}`;
+                              return (
+                                <div className="extraction-item" key={checkboxId}>
+                                  <input
+                                    checked={Boolean(selectedExtractionItems[key]?.[index])}
+                                    id={checkboxId}
+                                    onChange={() => toggleExtractedContextItem(key, index)}
+                                    type="checkbox"
+                                  />
+                                  <label htmlFor={checkboxId}>
+                                    Áp dụng mục {index + 1}
+                                  </label>
+                                  <textarea
+                                    aria-label={`${label}, mục ${index + 1}`}
+                                    onChange={(event) => changeExtractedContextItem(key, index, event.target.value)}
+                                    rows={2}
+                                    value={entry}
+                                  />
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      );
+                    })}
                   </div>
                   <div className="saved-context-actions">
-                    <button className="primary-button" onClick={saveExtractedContext} type="button">
-                      Lưu vào ngữ cảnh sách
+                    <button className="primary-button" disabled={!hasSelectedExtractionItems || savingBookContext} onClick={saveExtractedContext} type="button">
+                      Áp dụng mục đã chọn vào ngữ cảnh sách
                     </button>
-                    <button className="secondary-button" onClick={() => setContextExtraction(null)} type="button">
+                    <button className="secondary-button" onClick={dismissContextExtraction} type="button">
                       Bỏ qua
                     </button>
                   </div>

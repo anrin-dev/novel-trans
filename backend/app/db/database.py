@@ -51,6 +51,7 @@ def init_db(conn: sqlite3.Connection) -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 title TEXT NOT NULL,
                 context_notes TEXT NOT NULL DEFAULT '',
+                genre TEXT NOT NULL DEFAULT 'general',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
             """
@@ -62,6 +63,10 @@ def init_db(conn: sqlite3.Connection) -> None:
         if "context_notes" not in book_columns:
             conn.execute(
                 "ALTER TABLE books ADD COLUMN context_notes TEXT NOT NULL DEFAULT ''"
+            )
+        if "genre" not in book_columns:
+            conn.execute(
+                "ALTER TABLE books ADD COLUMN genre TEXT NOT NULL DEFAULT 'general'"
             )
         conn.execute(
             """

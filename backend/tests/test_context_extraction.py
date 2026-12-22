@@ -7,6 +7,7 @@ from app.schemas.books import (
     ContextExtractionRequest,
 )
 from app.services.translation import extract_chapter_context
+from app.services.context import build_context_prompt, validate_jsonl
 
 
 class MockProvider:
@@ -19,6 +20,35 @@ class MockProvider:
     def translate(self, system_prompt, prompt, **options):
         self.calls.append((system_prompt, prompt, options))
         return self.response
+
+
+def test_shared_context_prompt_format():
+    prompt = build_context_prompt(
+        '[Kael>Lyra] "You should not be here."',
+        register="classic_fantasy",
+        characters=['Kael (nam, "hắn")', 'Lyra (nữ, "nàng")'],
+        address="Kael>Lyra = ta/ngươi",
+        terms=["Warden = Giám Ngục"],
+        previous=["Lyra nhìn về phía cánh cổng."],
+    )
+    assert prompt.startswith("<context>\nregister: classic_fantasy\n")
+    assert "address: Kael>Lyra = ta/ngươi" in prompt
+    assert prompt.endswith('</context>\n<source>\n[Kael>Lyra] "You should not be here."\n</source>')
+
+
+def test_jsonl_validator_accepts_valid_pair_and_rejects_leakage(tmp_path):
+    rows = [
+        {"id": "a", "type": "address-contrast", "register": "classic_fantasy", "pair_id": "p1", "tagged": True, "book": "train-book", "split": "train", "context": {"characters": ["Kael"], "address": "ta/ngươi"}, "source": "Hello.", "target": "Chào.", "must": [], "must_not": []},
+        {"id": "b", "type": "address-contrast", "register": "classic_fantasy", "pair_id": "p1", "tagged": True, "book": "train-book", "split": "train", "context": {"characters": ["Kael"], "address": "ta/nàng"}, "source": "Hello.", "target": "Chào nàng.", "must": [], "must_not": []},
+        {"id": "c", "type": "heldout", "register": "modern_scifi", "pair_id": None, "tagged": False, "book": "new-book", "split": "test", "context": {"characters": ["Kael"]}, "source": "Go.", "target": "Đi.", "must": [], "must_not": []},
+    ]
+    path = tmp_path / "samples.jsonl"
+    path.write_text("\n".join(json.dumps(row, ensure_ascii=False) for row in rows), encoding="utf-8")
+
+    errors = validate_jsonl(path, expected_counts={"train": 2}, train_names=None, train_books=None)
+
+    assert "train: expected 2 rows, got 2" not in errors
+    assert any("character leakage" in error for error in errors)
 
 
 def test_extract_chapter_context_uses_json_options_and_existing_context():

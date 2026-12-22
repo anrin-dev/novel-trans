@@ -8,6 +8,7 @@ from xml.sax.saxutils import escape
 from app.services.context import ContextProvider, ManualNotesContextProvider
 from app.core.config import create_translation_provider
 from app.services.translation_provider import (
+    OpenAICompatibleTranslationProvider,
     StreamingTranslationProvider,
     TranslationMetrics,
     TranslationProvider,
@@ -84,6 +85,21 @@ a mood, gesture, or voice note in parentheses and a colon. Keep the original
 novel-prose structure. Translate only what is present in the source; never
 invent stage directions, gestures, or tone descriptions."""
 
+GENRE_STYLE_PRESETS = {
+    "xianxia": (
+        "Style preset: Use an elevated, mythic tone suited to cultivation fantasy "
+        "while preserving source meaning and context-defined terms."
+    ),
+    "fantasy_scifi": (
+        "Style preset: Use an imaginative speculative-fiction tone while preserving "
+        "source meaning and context-defined terms."
+    ),
+    "modern": (
+        "Style preset: Use contemporary, natural Vietnamese prose while preserving "
+        "source meaning and context-defined terms."
+    ),
+}
+
 
 @dataclass(frozen=True)
 class TranslationResult:
@@ -97,12 +113,33 @@ class TranslationService:
         self,
         provider: TranslationProvider | None = None,
         context_provider: ContextProvider | None = None,
+        genre: str = "general",
     ) -> None:
-        self.provider = provider or create_translation_provider()
+        self._provider_was_injected = provider is not None
+        self.provider = provider or create_translation_provider(genre)
         self.context_provider = context_provider or ManualNotesContextProvider()
+        self.genre = genre
+        style_preset = (
+            GENRE_STYLE_PRESETS.get(genre)
+            if isinstance(self.provider, OpenAICompatibleTranslationProvider)
+            else None
+        )
+        self.system_prompt = (
+            f"{SYSTEM_PROMPT}\n\n{style_preset}" if style_preset else SYSTEM_PROMPT
+        )
         self._active_stream = None
         self._active_stream_lock = Lock()
         self._stream_cancelled = Event()
+
+    def for_genre(self, genre: str) -> TranslationService:
+        if genre == self.genre:
+            return self
+        provider = self.provider if self._provider_was_injected else None
+        return TranslationService(
+            provider=provider,
+            context_provider=self.context_provider,
+            genre=genre,
+        )
 
     def cancel_active_stream(self) -> None:
         self._stream_cancelled.set()
@@ -136,7 +173,7 @@ class TranslationService:
                 _last_translated_paragraphs(prior_translations),
             )
             translated_chunk = _sanitize_markdown_bold(
-                self.provider.translate(SYSTEM_PROMPT, prompt).strip()
+                self.provider.translate(self.system_prompt, prompt).strip()
             )
             if not translated_chunk:
                 raise TranslationProviderError("The provider returned an empty translation")
@@ -204,7 +241,7 @@ class TranslationService:
                 book_notes,
                 _last_translated_paragraphs(prior_translations),
             )
-            stream = self.provider.stream(SYSTEM_PROMPT, prompt)
+            stream = self.provider.stream(self.system_prompt, prompt)
             with self._active_stream_lock:
                 self._active_stream = stream
                 cancelled = self._stream_cancelled.is_set()

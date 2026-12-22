@@ -1,8 +1,13 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
+
+BookGenre = Literal["general", "xianxia", "fantasy_scifi", "modern"]
 
 
 class BookCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=300)
+    genre: BookGenre = "general"
 
     @field_validator("title")
     @classmethod
@@ -24,6 +29,7 @@ class BookContextResponse(BaseModel):
 class BookResponse(BaseModel):
     id: int
     title: str
+    genre: BookGenre = "general"
     created_at: str
     chapter_count: int = 0
     last_updated_at: str | None = None

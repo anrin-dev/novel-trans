@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from app.config import load_environment
+from app.core.config import configured_ollama_model_id
 
 load_environment()
 
@@ -86,13 +87,10 @@ class OllamaConfig:
     temperature: float = 0.3
 
     @classmethod
-    def from_environment(cls) -> OllamaConfig:
+    def from_environment(cls, genre: str = "general") -> OllamaConfig:
         return cls(
             base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/"),
-            model=os.getenv(
-                "OLLAMA_MODEL",
-                "noveltrans-ft:q4_k_m",
-            ).strip(),
+            model=configured_ollama_model_id(genre),
             timeout_seconds=int(os.getenv("OLLAMA_TIMEOUT_SECONDS", "600")),
             context_tokens=int(os.getenv("OLLAMA_CONTEXT_TOKENS", "8192")),
             temperature=float(os.getenv("OLLAMA_TEMPERATURE", "0.3")),

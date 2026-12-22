@@ -2347,6 +2347,7 @@ summary:focus-visible,
 }
 
 .new-book-form input,
+.new-book-form select,
 .form-row input,
 .form-row select,
 .field-block textarea {
@@ -2356,6 +2357,7 @@ summary:focus-visible,
 }
 
 .new-book-form input:focus,
+.new-book-form select:focus,
 .form-row input:focus,
 .form-row select:focus,
 .field-block textarea:focus {
@@ -2378,6 +2380,103 @@ summary:focus-visible,
   background: var(--accent);
   color: #fff;
   font-size: 22px;
+}
+
+.new-book-form {
+  flex-wrap: wrap;
+}
+
+.new-book-form select {
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.new-book-form input {
+  flex: 1 1 0;
+}
+
+.extraction-pending-note {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--warning);
+  background: var(--warning-soft);
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.extraction-controls,
+.extraction-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.extraction-group {
+  min-width: 0;
+  margin-top: 16px;
+}
+
+.extraction-group h4 {
+  margin: 0 0 8px;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.extraction-items {
+  flex-direction: column;
+}
+
+.extraction-item {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 9px;
+  align-items: start;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-white);
+}
+
+.extraction-item input {
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.extraction-item label {
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.extraction-item textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 54px;
+  grid-column: 2;
+  resize: vertical;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.extraction-item textarea:focus {
+  border-color: #86a08a;
+  box-shadow: 0 0 0 3px #86a08a2e;
+  outline: 0;
 }
 
 .create-book-button:hover:not(:disabled),

@@ -1,4 +1,4 @@
-FROM ./unsloth.Q4_K_M.gguf
+FROM ./Qwen2.5-3B-Instruct.Q4_K_M.gguf
 
 TEMPLATE """
 {{- if .System }}<|im_start|>system

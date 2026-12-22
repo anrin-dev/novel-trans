@@ -1,0 +1,12 @@
+# Project state
+- Phase 0 survey approved; implementation has not started.
+- Keep current local-first app, manual context notes, Sailor2 config, OPUS-100 scripts, and BLEU/chrF++ metrics.
+- Add configurable model name; default to Qwen2.5-3B-Instruct Q4_K_M.
+- Extend `backend/app/services/context.py`; do not add a parallel context builder.
+- One shared function must render the exact `TASK.md` prompt format for training, eval, and runtime.
+- Phase 4 must check `training/Modelfile` chat template and `num_ctx=8192`.
+- Phase 1: added canonical context/source prompt renderer and JSONL validator in `backend/app/services/context.py`.
+- Validator checks schema fields, split counts, one-factor contrast pairs, and test character/book leakage.
+- Added focused prompt-format and JSONL validation tests in `backend/tests/test_context_extraction.py`.
+- Verification blocked by a pre-existing import error in modified `backend/app/services/translation.py`: `TranslationService` annotation raises `NameError` at import.
+- Next: fix that import issue in its owning phase, then rerun Phase 1 tests before Phase 2.

@@ -46,7 +46,10 @@ def create_book(
     payload: BookCreate,
     db: Annotated[sqlite3.Connection, Depends(get_db)],
 ):
-    cursor = db.execute("INSERT INTO books (title) VALUES (?)", (payload.title.strip(),))
+    cursor = db.execute(
+        "INSERT INTO books (title, genre) VALUES (?, ?)",
+        (payload.title.strip(), payload.genre),
+    )
     db.commit()
     row = db.execute("SELECT * FROM books WHERE id = ?", (cursor.lastrowid,)).fetchone()
     return dict(row)
@@ -460,7 +463,7 @@ def translate_book_chapter(
 ):
     row = db.execute(
         """
-        SELECT c.*, b.context_notes AS book_context_notes
+        SELECT c.*, b.context_notes AS book_context_notes, b.genre
         FROM book_chapters AS c
         JOIN books AS b ON b.id = c.book_id
         WHERE c.id = ? AND c.book_id = ?
@@ -472,6 +475,7 @@ def translate_book_chapter(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Chapter not found in this book",
         )
+    service = service.for_genre(row["genre"])
 
     try:
         service.validate_context(
@@ -571,7 +575,7 @@ def stream_book_chapter_translation(
 ):
     row = db.execute(
         """
-        SELECT c.*, b.context_notes AS book_context_notes
+        SELECT c.*, b.context_notes AS book_context_notes, b.genre
         FROM book_chapters AS c
         JOIN books AS b ON b.id = c.book_id
         WHERE c.id = ? AND c.book_id = ?
@@ -583,6 +587,7 @@ def stream_book_chapter_translation(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Chapter not found in this book",
         )
+    service = service.for_genre(row["genre"])
 
     try:
         service.validate_context(
