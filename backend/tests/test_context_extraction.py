@@ -7,7 +7,11 @@ from app.schemas.books import (
     ContextExtractionRequest,
 )
 from app.services.translation import extract_chapter_context
-from app.services.context import build_context_prompt, validate_jsonl
+from app.services.context import (
+    SHARED_TRANSLATION_SYSTEM_PROMPT,
+    build_context_prompt,
+    validate_jsonl,
+)
 
 
 class MockProvider:
@@ -33,7 +37,31 @@ def test_shared_context_prompt_format():
     )
     assert prompt.startswith("<context>\nregister: classic_fantasy\n")
     assert "address: Kael>Lyra = ta/ngươi" in prompt
+    assert "previous: Lyra nhìn về phía cánh cổng." in prompt
     assert prompt.endswith('</context>\n<source>\n[Kael>Lyra] "You should not be here."\n</source>')
+
+
+def test_rendered_prompt_preserves_vietnamese_pronouns_in_utf8():
+    prompt = build_context_prompt(
+        "You should not be here.",
+        register="classic_fantasy",
+        characters=['Kael (nam, "hắn")'],
+        address="Kael>Lyra = ta/ngươi",
+    )
+
+    encoded_prompt = prompt.encode("utf-8")
+    assert "hắn" in encoded_prompt.decode("utf-8")
+    assert "ngươi" in encoded_prompt.decode("utf-8")
+
+
+def test_shared_context_prompt_accepts_single_previous_sentence():
+    prompt = build_context_prompt(
+        "You should not be here.",
+        register="classic_fantasy",
+        previous="Lyra looked toward the gate.",
+    )
+
+    assert "previous: Lyra looked toward the gate." in prompt
 
 
 def test_jsonl_validator_accepts_valid_pair_and_rejects_leakage(tmp_path):
@@ -49,6 +77,95 @@ def test_jsonl_validator_accepts_valid_pair_and_rejects_leakage(tmp_path):
 
     assert "train: expected 2 rows, got 2" not in errors
     assert any("character leakage" in error for error in errors)
+
+
+def test_jsonl_validator_checks_train_type_and_register_counts(tmp_path):
+    rows = [
+        {"id": "a", "type": "address-contrast", "register": "classic_fantasy", "pair_id": None, "tagged": True, "book": "book", "split": "train", "context": {}, "source": "Hi.", "target": "Chào.", "must": [], "must_not": []},
+        {"id": "b", "type": "address-contrast", "register": "classic_fantasy", "pair_id": None, "tagged": True, "book": "book", "split": "train", "context": {}, "source": "Bye.", "target": "Tạm biệt.", "must": [], "must_not": []},
+    ]
+    path = tmp_path / "counts.jsonl"
+    path.write_text(
+        "\n".join(json.dumps(row, ensure_ascii=False) for row in rows),
+        encoding="utf-8",
+    )
+
+    errors = validate_jsonl(
+        path,
+        expected_type_counts={"address-contrast": 1, "term-contrast": 1},
+        expected_register_counts={"classic_fantasy": 1, "modern_scifi": 1},
+    )
+
+    assert "train type 'address-contrast': expected 1 rows, got 2" in errors
+    assert "train type 'term-contrast': expected 1 rows, got 0" in errors
+    assert "train register 'classic_fantasy': expected 1 rows, got 2" in errors
+    assert "train register 'modern_scifi': expected 1 rows, got 0" in errors
+
+
+def test_jsonl_validator_rejects_speaker_tags_in_targets(tmp_path):
+    row = {
+        "id": "tagged-target",
+        "type": "heldout",
+        "register": "classic_fantasy",
+        "pair_id": None,
+        "tagged": True,
+        "book": "heldout-book",
+        "split": "test",
+        "context": {},
+        "source": '[Kael>Lyra] "Go."',
+        "target": '[Kael>Lyra] "Đi đi."',
+        "must": [],
+        "must_not": [],
+    }
+    path = tmp_path / "tagged-target.jsonl"
+    path.write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
+
+    errors = validate_jsonl(path)
+
+    assert any("target must not contain a speaker tag" in error for error in errors)
+
+
+def test_jsonl_validator_checks_heldout_names_and_books_against_val(tmp_path):
+    rows = [
+        {
+            "id": "dev",
+            "type": "sample",
+            "register": "classic_fantasy",
+            "pair_id": None,
+            "tagged": False,
+            "book": "heldout-book",
+            "split": "val",
+            "context": {"characters": ["Heldout Name"]},
+            "source": "Hello.",
+            "target": "Xin chào.",
+            "must": [],
+            "must_not": [],
+        },
+        {
+            "id": "heldout",
+            "type": "sample",
+            "register": "classic_fantasy",
+            "pair_id": None,
+            "tagged": False,
+            "book": "heldout-book",
+            "split": "test",
+            "context": {"characters": ["Heldout Name"]},
+            "source": "Goodbye.",
+            "target": "Tạm biệt.",
+            "must": [],
+            "must_not": [],
+        },
+    ]
+    path = tmp_path / "leakage.jsonl"
+    path.write_text(
+        "\n".join(json.dumps(row, ensure_ascii=False) for row in rows),
+        encoding="utf-8",
+    )
+
+    errors = validate_jsonl(path)
+
+    assert any("character leakage" in error for error in errors)
+    assert any("book leakage" in error for error in errors)
 
 
 def test_extract_chapter_context_uses_json_options_and_existing_context():

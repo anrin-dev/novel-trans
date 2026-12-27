@@ -5,9 +5,14 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import sys
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "backend"))
+
+from app.services.context import SHARED_TRANSLATION_SYSTEM_PROMPT, build_context_prompt
 
 
 DEFAULT_DATASET = "Helsinki-NLP/opus-100"
@@ -16,22 +21,7 @@ DEFAULT_SEED = 42
 TRAIN_SIZE = 2_500
 TEST_SIZE = 200
 
-def _module2_system_prompt() -> str:
-    """Read the canonical inference system prompt to prevent train/serve drift."""
-    source_path = Path(__file__).parents[1] / "backend" / "app" / "services" / "translation.py"
-    module = ast.parse(source_path.read_text(encoding="utf-8"))
-    for node in module.body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == "SYSTEM_PROMPT"
-            for target in node.targets
-        ):
-            prompt = ast.literal_eval(node.value)
-            if isinstance(prompt, str):
-                return prompt
-    raise RuntimeError(f"Could not find SYSTEM_PROMPT in {source_path}")
-
-
-SYSTEM_PROMPT = _module2_system_prompt()
+SYSTEM_PROMPT = SHARED_TRANSLATION_SYSTEM_PROMPT
 
 # A compact, illustrative context scaffold. The examples are guidance rather
 # than mandatory lexical substitutions, so they do not corrupt unrelated pairs.
@@ -59,17 +49,17 @@ def _extract_pair(example: dict[str, Any]) -> tuple[str, str] | None:
 
 
 def _record(source: str, target: str) -> dict[str, Any]:
-    user_content = (
-        "Book ID: 0\nChapter number: 0\n"
-        "<context>\n"
-        "[Book-level context — applies across the book]\n"
-        f"{CONTEXT_TEMPLATE}\n"
-        "[Chapter-level context — overrides or specializes book-level context]\n"
-        "(none)\n</context>\n"
-        "<previous_translation>\n(none — first chunk)\n</previous_translation>\n"
-        f"<source_text>\n{escape(source)}\n</source_text>\n\n"
-        "Chỉ xuất nội dung bản dịch tiếng Việt tương ứng với <source_text>, "
-        "không tiêu đề, không lời bình:"
+    user_content = build_context_prompt(
+        source,
+        register="modern_scifi",
+        previous="(none — first chunk)",
+        context_text=(
+            "Book ID: 0\nChapter number: 0\n"
+            "[Book-level context — applies across the book]\n"
+            f"{CONTEXT_TEMPLATE}\n"
+            "[Chapter-level context — overrides or specializes book-level context]\n"
+            "(none)"
+        ),
     )
     return {
         "messages": [

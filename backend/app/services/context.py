@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -6,6 +7,11 @@ from typing import Any, Protocol
 BOOK_CONTEXT_LIMIT = 20_000
 CHAPTER_CONTEXT_LIMIT = 20_000
 COMPOSED_CONTEXT_LIMIT = BOOK_CONTEXT_LIMIT + CHAPTER_CONTEXT_LIMIT
+
+SHARED_TRANSLATION_SYSTEM_PROMPT = (
+    "Translate <source> from English into Vietnamese, follow <context>, "
+    "output only the translation, no speaker tags."
+)
 
 
 class ContextLimitExceeded(ValueError):
@@ -76,31 +82,44 @@ def build_context_prompt(
     characters: list[str] | None = None,
     address: str | None = None,
     terms: list[str] | None = None,
-    previous: list[str] | None = None,
+    previous: list[str] | str | None = None,
+    context_text: str | None = None,
 ) -> str:
     """Render the canonical context/source envelope used by train, eval and runtime."""
     if register not in {"classic_fantasy", "modern_scifi"}:
         raise ValueError("register must be classic_fantasy or modern_scifi")
     if not source.strip():
         raise ValueError("source must not be empty")
-    if previous and not 1 <= len(previous) <= 3:
+    previous_sentences = [previous] if isinstance(previous, str) else previous
+    if previous_sentences and not 1 <= len(previous_sentences) <= 3:
         raise ValueError("previous must contain 1–3 approved sentences")
-    lines = [f"register: {register}"]
-    if characters:
-        lines.append("characters: " + ", ".join(characters))
-    if address:
-        lines.append(f"address: {address}")
-    if terms:
-        lines.append("terms: " + ", ".join(terms))
-    lines.append("previous: " + (" ".join(previous) if previous else "..."))
-    return "<context>\n" + "\n".join(lines) + "\n</context>\n<source>\n" + source + "\n</source>"
+    if context_text is None:
+        lines = [f"register: {register}"]
+        if characters:
+            lines.append("characters: " + ", ".join(characters))
+        if address:
+            lines.append(f"address: {address}")
+        if terms:
+            lines.append("terms: " + ", ".join(terms))
+        context_text = "\n".join(lines)
+    context_text = context_text.strip() or "(none)"
+    context_text += "\nprevious: " + (" ".join(previous_sentences) if previous_sentences else "...")
+    return "<context>\n" + context_text + "\n</context>\n<source>\n" + source + "\n</source>"
 
 
 JSONL_FIELDS = {"id", "type", "register", "pair_id", "tagged", "book", "split", "context", "source", "target", "must", "must_not"}
+SPEAKER_TAG_RE = re.compile(r"\[[^\]\r\n]*>[^\]\r\n]*\]")
 
 
-def validate_jsonl(path: str | Path, *, expected_counts: dict[str, int] | None = None,
-                   train_names: set[str] | None = None, train_books: set[str] | None = None) -> list[str]:
+def validate_jsonl(
+    path: str | Path,
+    *,
+    expected_counts: dict[str, int] | None = None,
+    expected_type_counts: dict[str, int] | None = None,
+    expected_register_counts: dict[str, int] | None = None,
+    train_names: set[str] | None = None,
+    train_books: set[str] | None = None,
+) -> list[str]:
     """Validate dataset schema, split totals, contrast pairs and held-out leakage."""
     errors: list[str] = []
     rows: list[dict[str, Any]] = []
@@ -121,15 +140,37 @@ def validate_jsonl(path: str | Path, *, expected_counts: dict[str, int] | None =
             errors.append(f"line {line_no}: invalid register")
         if row.get("split") not in {"train", "val", "test"}:
             errors.append(f"line {line_no}: invalid split")
+        target = row.get("target")
+        if isinstance(target, str) and SPEAKER_TAG_RE.search(target):
+            errors.append(f"line {line_no}: target must not contain a speaker tag")
         for field in ("must", "must_not"):
             if field in row and (not isinstance(row[field], list) or not all(isinstance(x, str) for x in row[field])):
                 errors.append(f"line {line_no}: {field} must be a string list")
         rows.append(row)
+    train_rows = [row for row in rows if row.get("split") == "train"]
+    development_rows = [row for row in rows if row.get("split") in {"train", "val"}]
     if expected_counts is not None:
         for split, expected in expected_counts.items():
             actual = sum(row.get("split") == split for row in rows)
             if actual != expected:
                 errors.append(f"{split}: expected {expected} rows, got {actual}")
+    for label, field, expected_counts_by_value in (
+        ("type", "type", expected_type_counts),
+        ("register", "register", expected_register_counts),
+    ):
+        if expected_counts_by_value is None:
+            continue
+        actual_counts: dict[str, int] = {}
+        for row in train_rows:
+            value = row.get(field)
+            actual_counts[value] = actual_counts.get(value, 0) + 1
+        for value in set(expected_counts_by_value) | set(actual_counts):
+            expected = expected_counts_by_value.get(value, 0)
+            actual = actual_counts.get(value, 0)
+            if actual != expected:
+                errors.append(
+                    f"train {label} {value!r}: expected {expected} rows, got {actual}"
+                )
     pairs: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         if row.get("pair_id"):
@@ -150,12 +191,19 @@ def validate_jsonl(path: str | Path, *, expected_counts: dict[str, int] | None =
         changed = [key for key in keys if left_context.get(key) != right_context.get(key)]
         if len(changed) != 1:
             errors.append(f"pair {pair_id}: expected exactly one context factor, got {sorted(changed)}")
-    if train_names is not None or train_books is not None:
-        trained = [row for row in rows if row.get("split") == "train"]
-        names = {name for row in trained for name in (row.get("context", {}).get("characters", []) if isinstance(row.get("context"), dict) else [])} if train_names is None else train_names
-        books = {row.get("book") for row in trained} if train_books is None else train_books
+    if rows:
+        names = {
+            name
+            for row in development_rows
+            for name in (
+                row.get("context", {}).get("characters", [])
+                if isinstance(row.get("context"), dict)
+                else []
+            )
+        } | (train_names or set())
+        books = {row.get("book") for row in development_rows} | (train_books or set())
         for row in rows:
-            if row.get("split") != "test":
+            if row.get("split") not in {"test", "smoke"}:
                 continue
             context = row.get("context", {})
             leaked_names = names.intersection(context.get("characters", []) if isinstance(context, dict) else [])

@@ -60,7 +60,7 @@ def test_ollama_genre_model_uses_optional_tag_and_falls_back(monkeypatch):
     assert create_translation_provider("modern").model_id == "noveltrans-ft:q4_k_m"
 
 
-def test_openai_compat_translation_appends_safe_genre_style_line():
+def test_openai_compat_translation_uses_shared_system_prompt():
     provider = OpenAICompatibleTranslationProvider(
         OpenAICompatibleConfig(
             base_url="https://api.example.test/v1",
@@ -74,4 +74,4 @@ def test_openai_compat_translation_appends_safe_genre_style_line():
         service.translate(book_id=1, chapter_number=1, source_text="Hello.")
 
     system_prompt, _ = translate.call_args.args
-    assert system_prompt == f"{SYSTEM_PROMPT}\n\n{GENRE_STYLE_PRESETS['xianxia']}"
+    assert system_prompt == SYSTEM_PROMPT

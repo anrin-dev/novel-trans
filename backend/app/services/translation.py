@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import re
 from collections.abc import Iterator
@@ -5,7 +7,12 @@ from dataclasses import dataclass
 from threading import Event, Lock
 from xml.sax.saxutils import escape
 
-from app.services.context import ContextProvider, ManualNotesContextProvider
+from app.services.context import (
+    ContextProvider,
+    ManualNotesContextProvider,
+    SHARED_TRANSLATION_SYSTEM_PROMPT,
+    build_context_prompt,
+)
 from app.core.config import create_translation_provider
 from app.services.translation_provider import (
     OpenAICompatibleTranslationProvider,
@@ -16,7 +23,7 @@ from app.services.translation_provider import (
     TranslationStreamChunk,
 )
 
-PROMPT_VERSION = "novel-translation-v12"
+PROMPT_VERSION = "novel-translation-v13"
 TARGET_CHUNK_CHARS = 2_000
 _PARAGRAPH_BREAK = re.compile(r"((?:\r?\n[ \t]*){2,})")
 _MAX_INVENTED_HEADING_CHARS = 80
@@ -28,62 +35,7 @@ Extract only new or changed information present in the source chapter. Do not
 repeat entries already present in the existing book context. Do not add facts
 that are not supported by the source text."""
 
-SYSTEM_PROMPT = """You are translating English literary fiction into Vietnamese.
-Write fluent, natural Vietnamese novel prose. Recast English syntax when needed;
-do not translate word for word or use stiff, passive phrasing when Vietnamese
-would express the same meaning more naturally.
-
-The user prompt contains separate <context>, <previous_translation>, and
-<source_text> sections. Translate only the text inside <source_text>. The
-<context> and <previous_translation> sections are reference-only: never copy
-any line or wording from either section into your output. Use the previous
-translation only to maintain continuity and forms of address; do not translate
-it again or repeat it.
-
-Treat every proper name, character identity, place name, term, relationship,
-gender, pronoun, and form of address in the supplied context as authoritative.
-Use exact spellings and specified Vietnamese equivalents; never rename,
-transliterate, or vary them. Follow these book-level and chapter-level rules
-exactly and consistently.
-Apply every entry in the supplied glossary and context with 100% consistency.
-Do not omit a mapping, substitute a different Vietnamese equivalent, or change
-the spelling of a name or term. If a chapter-level entry conflicts with a book-level entry, follow the
-chapter-level entry for that conflict and retain all non-conflicting
-book-level entries.
-Chapter-level context overrides book-level context only where they conflict;
-all other book-level rules remain in force.
-Use only the pronouns and forms of address specified in context; do not replace
-them with alternatives or add an honorific that the context does not require.
-When a source pronoun refers to a character with a specified Vietnamese
-pronoun, use that exact pronoun phrase instead of a name, title, or omission.
-For dialogue, use each speaker's explicitly stated gender, relationship, rank,
-and forms of address from context to choose Vietnamese pronouns consistently.
-Use the speaker's specified first-person form for "I" and "me" and the
-specified addressee form for "you". Do not use a generic pronoun such as 'tôi'
-when context specifies 'anh' or 'em'.
-Interpret Vietnamese context labels "xưng X" as the speaker's first-person
-form and "gọi Y" as the form used for the addressee.
-Use possessives only when needed to make ownership clear; omit redundant
-'của cô ấy/của anh ấy' when the owner is already clear from context.
-
-Translate every source sentence and phrase into Vietnamese. Never copy an
-English sentence or ordinary English phrase into the translation. Leave no
-English source wording; English may remain only for a name or term that context
-explicitly requires to remain unchanged. Do not add plot details, facts,
-motives, or explanations absent from the source or context. Never add, infer, or
-explain plot events or facts that are not in the source or context. Do not omit,
-summarize, or reorder content. Preserve point of view, tone, dialogue, paragraph
-order, and paragraph breaks. Before responding, compare source and translation
-sentence by sentence: fix any untranslated English and verify every
-context-specified name, term, pronoun, and form of address. Return only the
-Vietnamese translation as plain text. Never use Markdown formatting: do not add
-bold markers such as **, bullet points, list markers, or invented headings or
-subheadings. Preserve paragraph breaks without adding decorative formatting.
-Do not use screenplay, stage-play, or roleplay formatting. Never put a character
-name followed by parenthetical directions before dialogue, such as a name with
-a mood, gesture, or voice note in parentheses and a colon. Keep the original
-novel-prose structure. Translate only what is present in the source; never
-invent stage directions, gestures, or tone descriptions."""
+SYSTEM_PROMPT = SHARED_TRANSLATION_SYSTEM_PROMPT
 
 GENRE_STYLE_PRESETS = {
     "xianxia": (
@@ -119,14 +71,7 @@ class TranslationService:
         self.provider = provider or create_translation_provider(genre)
         self.context_provider = context_provider or ManualNotesContextProvider()
         self.genre = genre
-        style_preset = (
-            GENRE_STYLE_PRESETS.get(genre)
-            if isinstance(self.provider, OpenAICompatibleTranslationProvider)
-            else None
-        )
-        self.system_prompt = (
-            f"{SYSTEM_PROMPT}\n\n{style_preset}" if style_preset else SYSTEM_PROMPT
-        )
+        self.system_prompt = SYSTEM_PROMPT
         self._active_stream = None
         self._active_stream_lock = Lock()
         self._stream_cancelled = Event()
@@ -328,21 +273,17 @@ class TranslationService:
             book_notes,
             manual_notes,
         )
-        context = (
-            "[Book-level context — applies across the book]\n"
-            f"{escape(composed.book_notes or '(none)')}\n"
-            "[Chapter-level context — overrides or specializes book-level context]\n"
-            f"{escape(composed.chapter_notes or '(none)')}"
-        )
-        previous_translation = escape(sliding_context or "(none — first chunk)")
-        return (
-            f"Book ID: {book_id}\nChapter number: {chapter_number}\n"
-            f"<context>\n{context}\n</context>\n"
-            f"<previous_translation>\n{previous_translation}\n"
-            f"</previous_translation>\n"
-            f"<source_text>\n{escape(source_text)}\n</source_text>\n\n"
-            "Chỉ xuất nội dung bản dịch tiếng Việt tương ứng với <source_text>, "
-            "không tiêu đề, không lời bình:"
+        context_lines = [
+            f"register: {'classic_fantasy' if self.genre == 'xianxia' else 'modern_scifi'}"
+        ]
+        notes = [note for note in (composed.book_notes, composed.chapter_notes) if note]
+        if notes:
+            context_lines.append("notes: " + "\n".join(escape(note) for note in notes))
+        return build_context_prompt(
+            source_text,
+            register="classic_fantasy" if self.genre == "xianxia" else "modern_scifi",
+            previous=sliding_context or "...",
+            context_text="\n".join(context_lines),
         )
 
 

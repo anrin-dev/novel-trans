@@ -342,7 +342,7 @@ def update_book_chapter_translation(
         """
         UPDATE book_chapters
         SET translated_text = ?, translation_status = 'completed',
-            revision = revision + 1, last_error = NULL,
+            last_error = NULL,
             updated_at = CURRENT_TIMESTAMP
         WHERE id = ? AND book_id = ?
         """,
@@ -543,7 +543,7 @@ def translate_book_chapter(
         SET translated_text = ?, translation_status = 'completed',
             model_id = ?, prompt_version = ?, translated_at = CURRENT_TIMESTAMP,
             last_error = NULL, updated_at = CURRENT_TIMESTAMP
-        WHERE id = ? AND revision = ?
+        WHERE id = ? AND revision = ? AND translation_status = 'pending'
         """,
         (
             result.translated_text,
@@ -680,7 +680,7 @@ def stream_book_chapter_translation(
                     prompt_eval_count = ?, prompt_eval_duration = ?, eval_count = ?,
                     eval_duration = ?, total_duration = ?, last_error = NULL,
                     updated_at = CURRENT_TIMESTAMP
-                WHERE id = ? AND revision = ?
+                WHERE id = ? AND revision = ? AND translation_status = 'pending'
                 """,
                 (
                     translated_text,

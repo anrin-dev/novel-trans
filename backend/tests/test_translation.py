@@ -54,8 +54,9 @@ class FakeProvider:
     model_id = "local/test-model"
 
     def translate(self, system_prompt: str, user_prompt: str) -> str:
-        assert "natural Vietnamese novel prose" in system_prompt
-        assert "<source_text>\nHello.\n</source_text>" in user_prompt
+        assert "Translate <source> from English into Vietnamese" in system_prompt
+        assert "no speaker tags" in system_prompt
+        assert "<source>\nHello.\n</source>" in user_prompt
         return "Xin chào."
 
 
@@ -77,18 +78,12 @@ def test_translation_service_passes_user_context_to_provider():
     assert result.prompt_version == PROMPT_VERSION
 
 
-def test_empty_context_still_includes_explicit_context_sections():
+def test_empty_context_uses_canonical_context_envelope():
     class RecordingProvider(FakeProvider):
         def translate(self, system_prompt: str, user_prompt: str) -> str:
-            assert "<context>" in user_prompt
-            assert "[Book-level context" in user_prompt
-            assert "[Chapter-level context" in user_prompt
-            assert "(none)" in user_prompt
-            assert user_prompt.startswith("Book ID: 1\nChapter number: 1\n")
-            assert "<previous_translation>\n(none — first chunk)\n</previous_translation>" in user_prompt
-            assert user_prompt.endswith(
-                "Chỉ xuất nội dung bản dịch tiếng Việt tương ứng với <source_text>, "
-                "không tiêu đề, không lời bình:"
+            assert user_prompt == (
+                "<context>\nregister: modern_scifi\nprevious: ...\n"
+                "</context>\n<source>\nHello.\n</source>"
             )
             return "Xin chào."
 
@@ -105,11 +100,12 @@ def test_book_and_chapter_context_are_labeled_and_chapter_takes_precedence():
     class RecordingProvider(FakeProvider):
         def translate(self, system_prompt: str, user_prompt: str) -> str:
             assert "<context>" in user_prompt
-            assert "[Book-level context — applies across the book]" in user_prompt
-            assert "Linh is called sister" in user_prompt
-            assert "[Chapter-level context — overrides or specializes book-level context]" in user_prompt
-            assert "Call Linh by name" in user_prompt
-            assert "Chapter-level context overrides book-level context" in system_prompt
+            assert "notes: Linh is called sister\nCall Linh by name" in user_prompt
+            assert "Book ID:" not in user_prompt
+            assert "Chapter number:" not in user_prompt
+            assert "[Book-level context" not in user_prompt
+            assert "[Chapter-level context" not in user_prompt
+            assert "follow <context>" in system_prompt
             return "Xin chào."
 
     TranslationService(provider=RecordingProvider()).translate(
@@ -121,20 +117,13 @@ def test_book_and_chapter_context_are_labeled_and_chapter_takes_precedence():
     )
 
 
-def test_prompt_enforces_exact_glossary_dialogue_and_source_fidelity():
+def test_shared_prompt_is_used_for_exact_glossary_dialogue_and_source():
     class PromptRecordingProvider(FakeProvider):
         def translate(self, system_prompt: str, user_prompt: str) -> str:
-            normalized_prompt = " ".join(system_prompt.split()).casefold()
-            assert "every entry" in normalized_prompt
-            assert "100% consistency" in normalized_prompt
-            assert "chapter-level entry conflicts with a book-level entry" in normalized_prompt
-            assert "speaker's explicitly stated gender, relationship, rank" in normalized_prompt
-            assert "use the speaker's specified first-person form" in normalized_prompt
-            assert "do not use a generic pronoun such as 'tôi'" in normalized_prompt
-            assert 'interpret vietnamese context labels "xưng x"' in normalized_prompt
-            assert "omit redundant 'của cô ấy/của anh ấy'" in normalized_prompt
-            assert "leave no english source wording" in normalized_prompt
-            assert "never add, infer, or explain plot events or facts" in normalized_prompt
+            assert system_prompt == (
+                "Translate <source> from English into Vietnamese, follow <context>, "
+                "output only the translation, no speaker tags."
+            )
             assert "Ash-Grey Meridian = Kinh tuyến Tro Xám" in user_prompt
             assert "Outpost Nine = Tiền đồn Số Chín" in user_prompt
             assert "Elena xưng 'em', gọi Julian là 'anh'" in user_prompt
@@ -156,17 +145,14 @@ def test_prompt_enforces_exact_glossary_dialogue_and_source_fidelity():
     )
 
 
-def test_prompt_version_12_requires_plain_text_without_markdown_and_source_only():
+def test_shared_prompt_requires_plain_translation_and_v13():
     class PromptRecordingProvider(FakeProvider):
         def translate(self, system_prompt: str, user_prompt: str) -> str:
             normalized_prompt = " ".join(system_prompt.casefold().split())
-            assert "plain text" in normalized_prompt
-            assert "markdown" in normalized_prompt
-            assert "bold" in normalized_prompt
-            assert "subheadings" in normalized_prompt
-            assert "translate only the text inside <source_text>" in normalized_prompt
-            assert "never copy any line or wording from either section" in normalized_prompt
-            assert "do not translate it again or repeat it" in normalized_prompt
+            assert "translate <source> from english into vietnamese" in normalized_prompt
+            assert "follow <context>" in normalized_prompt
+            assert "output only the translation" in normalized_prompt
+            assert "no speaker tags" in normalized_prompt
             return "Xin chào."
 
     result = TranslationService(provider=PromptRecordingProvider()).translate(
@@ -175,17 +161,13 @@ def test_prompt_version_12_requires_plain_text_without_markdown_and_source_only(
         source_text="Hello.",
     )
 
-    assert result.prompt_version == "novel-translation-v12"
+    assert result.prompt_version == "novel-translation-v13"
 
 
-def test_prompt_version_11_forbids_invented_script_stage_directions():
+def test_shared_prompt_forbids_speaker_tags():
     class PromptRecordingProvider(FakeProvider):
         def translate(self, system_prompt: str, user_prompt: str) -> str:
-            normalized_prompt = " ".join(system_prompt.split()).casefold()
-            assert "screenplay, stage-play, or roleplay formatting" in normalized_prompt
-            assert "character name followed by parenthetical directions" in normalized_prompt
-            assert "keep the original novel-prose structure" in normalized_prompt
-            assert "never invent stage directions, gestures, or tone descriptions" in normalized_prompt
+            assert "no speaker tags" in system_prompt.casefold()
             return "Xin chào."
 
     result = TranslationService(provider=PromptRecordingProvider()).translate(
@@ -194,7 +176,7 @@ def test_prompt_version_11_forbids_invented_script_stage_directions():
         source_text="Hello.",
     )
 
-    assert result.prompt_version == "novel-translation-v12"
+    assert result.prompt_version == "novel-translation-v13"
 
 
 def test_bold_markdown_is_removed_from_sync_and_stream_translation():
@@ -466,10 +448,10 @@ def test_long_chapter_uses_paragraph_chunks_and_sliding_context_consistently():
     assert len(sync_provider.prompts) == len(stream_provider.prompts) == 2
     assert all(
         "<context>" in prompt
-        and "[Book-level context" in prompt
-        and "[Chapter-level context" in prompt
-        and "<previous_translation>" in prompt
-        and "<source_text>" in prompt
+        and "register: modern_scifi" in prompt
+        and "notes: Keep names fixed.\nUse cô ấy." in prompt
+        and "previous:" in prompt
+        and "<source>" in prompt
         for prompt in sync_provider.prompts + stream_provider.prompts
     )
     assert paragraphs[0] + "\n\n" + paragraphs[1] in sync_provider.prompts[0]
@@ -477,8 +459,7 @@ def test_long_chapter_uses_paragraph_chunks_and_sliding_context_consistently():
     assert "Keep names fixed." in sync_provider.prompts[1]
     assert "Use cô ấy." in sync_provider.prompts[1]
     assert (
-        "<previous_translation>\nBản dịch một.\n\nBản dịch hai."
-        "\n</previous_translation>"
+        "previous: Bản dịch một.\n\nBản dịch hai."
     ) in sync_provider.prompts[1]
 
 
@@ -858,10 +839,10 @@ def test_sync_translation_uses_book_and_chapter_context(test_db):
     class RecordingProvider(FakeProvider):
         def translate(self, system_prompt: str, user_prompt: str) -> str:
             assert "<context>" in user_prompt
-            assert "[Book-level context — applies across the book]" in user_prompt
+            assert "notes: Book-wide rule\nChapter-specific rule" in user_prompt
             assert "Book-wide rule" in user_prompt
             assert "<context>" in user_prompt
-            assert "[Chapter-level context — overrides or specializes book-level context]" in user_prompt
+            assert "[Chapter-level context" not in user_prompt
             assert "Chapter-specific rule" in user_prompt
             return "Xin chào."
 
@@ -1120,9 +1101,9 @@ def test_translation_stream_passes_manual_context_and_preserves_incremental_chun
 
         def stream(self, system_prompt, user_prompt):
             assert "<context>" in user_prompt
-            assert "[Chapter-level context — overrides or specializes book-level context]" in user_prompt
+            assert "notes: character glossary" in user_prompt
             assert "character glossary" in user_prompt
-            assert "<source_text>\nHello.\n</source_text>" in user_prompt
+            assert "<source>\nHello.\n</source>" in user_prompt
             yield TranslationStreamChunk(text="Xin ")
             yield TranslationStreamChunk(
                 text="chào.",

@@ -13,6 +13,8 @@ Graduation project, non-commercial. Base: Qwen2.5-3B-Instruct; inference via Oll
 Web infra, microservices, adapter hot-swap. Ask before deleting or replacing existing modules.
 
 ## Prompt format (identical for training, eval, runtime)
+Shared system prompt: `Translate <source> from English into Vietnamese, follow <context>, output only the translation, no speaker tags.`
+
 <context>
 register: classic_fantasy | modern_scifi
 characters: Kael (nam, "hắn"); Lyra (nữ, "nàng")

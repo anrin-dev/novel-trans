@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -13,23 +14,13 @@ from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
+sys.path.insert(0, str(Path(__file__).parents[1] / "backend"))
+
+from app.services.context import SHARED_TRANSLATION_SYSTEM_PROMPT, build_context_prompt
+
 
 DEFAULT_MODELS = ["llama3.1:8b", "novel-trans-qlora"]
-def _module2_system_prompt() -> str:
-    source_path = Path(__file__).parents[1] / "backend" / "app" / "services" / "translation.py"
-    module = ast.parse(source_path.read_text(encoding="utf-8"))
-    for node in module.body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == "SYSTEM_PROMPT"
-            for target in node.targets
-        ):
-            prompt = ast.literal_eval(node.value)
-            if isinstance(prompt, str):
-                return prompt
-    raise RuntimeError(f"Could not find SYSTEM_PROMPT in {source_path}")
-
-
-SYSTEM_PROMPT = _module2_system_prompt()
+SYSTEM_PROMPT = SHARED_TRANSLATION_SYSTEM_PROMPT
 
 
 def _read_records(path: Path) -> list[dict[str, Any]]:
@@ -51,13 +42,11 @@ def _read_records(path: Path) -> list[dict[str, Any]]:
 
 
 def _ollama_translate(base_url: str, model: str, context: str, source: str, timeout: float) -> str:
-    prompt = (
-        "Book ID: 0\nChapter number: 0\n"
-        f"<context>\n{escape(context)}\n</context>\n"
-        "<previous_translation>\n(none — first chunk)\n</previous_translation>\n"
-        f"<source_text>\n{escape(source)}\n</source_text>\n\n"
-        "Chỉ xuất nội dung bản dịch tiếng Việt tương ứng với <source_text>, "
-        "không tiêu đề, không lời bình:"
+    prompt = build_context_prompt(
+        source,
+        register="modern_scifi",
+        previous="(none — first chunk)",
+        context_text=context,
     )
     body = json.dumps(
         {

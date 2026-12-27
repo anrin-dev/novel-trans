@@ -9,12 +9,17 @@ import csv
 import json
 import random
 import re
+import sys
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+
+from app.services.context import SHARED_TRANSLATION_SYSTEM_PROMPT, build_context_prompt
+
 NO_PREVIOUS = "(none — first chunk)"
 TERM_PATTERN = re.compile(
     r"(?<!\w)(?:[A-Z][A-Za-z0-9'’.-]*)(?:\s+[A-Z][A-Za-z0-9'’.-]*)*(?!\w)"
@@ -30,21 +35,7 @@ VI_PRONOUNS = {
 COMMON_CAPITALIZED = {"a", "an", "the", "i"}
 
 
-def _system_prompt() -> str:
-    prompt_path = ROOT / "backend" / "app" / "services" / "translation.py"
-    module = ast.parse(prompt_path.read_text(encoding="utf-8"))
-    for node in module.body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == "SYSTEM_PROMPT"
-            for target in node.targets
-        ):
-            prompt = ast.literal_eval(node.value)
-            if isinstance(prompt, str):
-                return prompt
-    raise RuntimeError(f"SYSTEM_PROMPT not found in {prompt_path}")
-
-
-SYSTEM_PROMPT = _system_prompt()
+SYSTEM_PROMPT = SHARED_TRANSLATION_SYSTEM_PROMPT
 
 
 def _pair(row: dict[str, Any]) -> tuple[str, str] | None:
@@ -210,16 +201,14 @@ def _user_prompt(
     previous_translation: str,
     row: dict[str, Any],
 ) -> str:
-    book_id = escape(str(row.get("book_id", 0)))
-    chapter_number = escape(str(row.get("chapter_number", 0)))
-    return (
-        f"Book ID: {book_id}\nChapter number: {chapter_number}\n"
-        f"<context>\n{context}\n</context>\n"
-        f"<previous_translation>\n{escape(previous_translation or NO_PREVIOUS)}\n"
-        f"</previous_translation>\n"
-        f"<source_text>\n{escape(source)}\n</source_text>\n\n"
-        "Chỉ xuất nội dung bản dịch tiếng Việt tương ứng với <source_text>, "
-        "không tiêu đề, không lời bình:"
+    return build_context_prompt(
+        source,
+        register="modern_scifi",
+        previous=previous_translation or NO_PREVIOUS,
+        context_text=(
+            f"Book ID: {row.get('book_id', 0)}\n"
+            f"Chapter number: {row.get('chapter_number', 0)}\n{context}"
+        ),
     )
 
 
