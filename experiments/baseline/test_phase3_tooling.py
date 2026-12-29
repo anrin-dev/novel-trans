@@ -21,7 +21,7 @@ class Phase3ToolingTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fixtures = [
             {"id": "fake-1", "register": "classic_fantasy", "pair_id": "pair-1", "contrast_side": "A", "tagged": True, "context": {"characters": ["Ari (female)", "Bram (male)"], "address": "Ari>Bram = ta/nguoi"}, "source": "", "target": "O lai day.", "source_must": ["watchtower"], "required_speaker_tag": "[Ari>Bram]", "must": [], "must_not": []},
-            {"id": "fake-2", "register": "classic_fantasy", "pair_id": "pair-1", "contrast_side": "B", "tagged": True, "expected_source": "[Ari>Bram] The watchtower burns.", "context": {"characters": ["Ari (female)", "Bram (male)"], "address": "Ari>Bram = toi/ban"}, "source": "[Ari>Bram] The watchtower burns.", "target": "O lai day.", "source_must": ["watchtower"], "required_speaker_tag": "[Ari>Bram]", "must": [], "must_not": []},
+            {"id": "fake-2", "register": "classic_fantasy", "pair_id": "pair-1", "contrast_side": "B", "tagged": True, "expected_source": "[Ari>Bram] The watchtower burns. The gate shakes.", "context": {"characters": ["Ari (female)", "Bram (male)"], "address": "Ari>Bram = toi/ban"}, "source": "[Ari>Bram] The watchtower burns. The gate shakes.", "target": "O lai day.", "source_must": ["watchtower"], "required_speaker_tag": "[Ari>Bram]", "must": [], "must_not": []},
             {"id": "fake-3", "register": "modern_scifi", "pair_id": None, "contrast_side": None, "context": {"characters": ["Nora (female)", "Ivo (male)"], "address": "Nora>Ivo = toi/ban"}, "source": "", "target": "Mo cua.", "source_must": ["airlock"], "required_speaker_tag": "[Nora>Ivo]", "must": [], "must_not": []},
         ]
 
@@ -30,7 +30,7 @@ class Phase3ToolingTests(unittest.TestCase):
         self.assertNotIn('"pair_id":', prompt)
         self.assertIn("address: Ari>Bram = ta/nguoi", prompt)
         self.assertIn("Write a new English source", prompt)
-        parsed_a = parse_model_output(json.dumps({"source": "[Ari>Bram] The watchtower burns.", "target": "O lai day."}), self.fixtures[0])
+        parsed_a = parse_model_output(json.dumps({"source": "The watchtower burns. The gate shakes.", "target": "O lai day."}), self.fixtures[0])
         parsed_b = parse_model_output(json.dumps({"source": parsed_a["source"], "target": "O lai day."}), self.fixtures[1], expected_source=parsed_a["source"], seen_sources=[parsed_a["source"]])
         self.assertEqual(parsed_a["source"], parsed_b["source"])
         self.assertIn("Copy side A source exactly", build_model_prompt({**self.fixtures[1], "expected_source": parsed_a["source"]}))
@@ -39,17 +39,21 @@ class Phase3ToolingTests(unittest.TestCase):
         self.assertIn("speaker tag", " ".join(target_issues("[A>B] Di.", must=["day"])))
         self.assertIn("non-Latin", " ".join(target_issues("你好", must=[])))
         self.assertIn("missing required forms", " ".join(target_issues("Mo cua.", must=["cua khoang"])))
-        valid = json.dumps({"source": "[Ari>Bram] The watchtower burns.", "target": "O lai day."})
+        valid = json.dumps({"source": "The watchtower burns. The gate shakes.", "target": "O lai day."})
         with self.assertRaisesRegex(ValueError, "source missing English glossary"):
-            parse_model_output(json.dumps({"source": "[Ari>Bram] Stay here.", "target": "O lai day."}), self.fixtures[0])
+            parse_model_output(json.dumps({"source": "Stay here. The gate shakes.", "target": "O lai day."}), self.fixtures[0])
         untagged = parse_model_output(
-            '<think>brief reasoning</think>\n```json\n{"source":"The watchtower burns.","target":"O lai day."}\n```\ntrailing text',
+            '<think>brief reasoning</think>\n```json\n{"source":"The watchtower burns. The gate shakes.","target":"O lai day."}\n```\ntrailing text',
             self.fixtures[0],
         )
-        self.assertEqual(untagged["source"], "[Ari>Bram] The watchtower burns.")
+        self.assertEqual(untagged["source"], "[Ari>Bram] The watchtower burns. The gate shakes.")
         parse_model_output(valid, self.fixtures[0])
         with self.assertRaisesRegex(ValueError, "duplicates another row"):
-            parse_model_output(valid, self.fixtures[0], seen_sources=["[Ari>Bram] The watchtower burns."])
+            parse_model_output(valid, self.fixtures[0], seen_sources=["[Ari>Bram] The watchtower burns. The gate shakes."])
+
+    def test_baseline_name_leak_uses_whole_words(self):
+        self.assertEqual(target_issues("The beacon glows.", blocked_names=["bea"]), [])
+        self.assertIn("blocked baseline30 name leakage", " ".join(target_issues("Bea arrives.", blocked_names=["bea"])))
 
     def test_fixture_bom_review_merge_and_baseline_name_block(self):
         with tempfile.TemporaryDirectory() as directory:

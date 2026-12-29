@@ -36,11 +36,26 @@ PILOT_NAME_BANK = [
     "Avel", "Briska", "Damar", "Elira", "Fenn", "Gavren", "Hessa", "Ilyan",
     "Jorek", "Kessa", "Lorin", "Maelis", "Navor", "Olyra", "Perrin", "Raska",
     "Soren", "Teyla", "Uldren", "Vaska", "Weylin", "Xara", "Yorin", "Zevra",
+    "Aeron", "Bren", "Cira", "Dalen", "Eryn", "Fara", "Galen", "Harin",
+    "Iria", "Jalen", "Korin", "Lysa", "Marek", "Nira", "Oren", "Pella",
+    "Qira", "Rian", "Sela", "Toren", "Una", "Varen", "Wera", "Xerin",
+    "Yara", "Zorin", "Alen", "Bera", "Calen", "Dira", "Evan", "Felin",
 ]
-PILOT_GLOSSARY = [
-    "watchtower", "starship", "sigil", "airlock", "wardstone", "reactor",
-    "horizon", "navigation", "rune", "beacon", "archive", "shield",
-]
+PILOT_TERM_PAIRS = {
+    "watchtower": "tháp canh",
+    "starship": "tàu vũ trụ",
+    "sigil": "ấn ký",
+    "airlock": "khoang khóa khí",
+    "wardstone": "đá hộ mệnh",
+    "reactor": "lò phản ứng",
+    "horizon": "chân trời",
+    "navigation": "điều hướng",
+    "rune": "chữ rune",
+    "beacon": "đèn hiệu",
+    "archive": "kho lưu trữ",
+    "shield": "lá chắn",
+}
+PILOT_GLOSSARY = list(PILOT_TERM_PAIRS)
 
 
 def _text(value: Any) -> str:
@@ -86,7 +101,7 @@ def baseline30_names(path: str | Path = DEFAULT_BASELINE30) -> set[str]:
 
 
 def _contains_form(text: str, form: str) -> bool:
-    return form.casefold() in text.casefold()
+    return re.search(rf"(?<!\w){re.escape(form.casefold())}(?!\w)", text.casefold()) is not None
 
 
 def _has_only_latin_letters(text: str) -> bool:
@@ -125,6 +140,30 @@ def target_issues(
     return issues
 
 
+def _sentence_count(text: str) -> int:
+    return len(re.findall(r"[.!?]+(?=\s|$)", text.strip()))
+
+
+def _model_output_issues(source: Any, target: Any, row: dict[str, Any]) -> list[str]:
+    issues: list[str] = []
+    if not isinstance(source, str) or not source.strip() or not isinstance(target, str) or not target.strip():
+        return issues
+    combined = f"{source}\n{target}"
+    if re.search(r"\[[^\]\r\n]*>[^\]\r\n]*\]|\b[^\s:>]+\s*>\s*[^\s:>]+\s*:", combined):
+        issues.append("model output must not contain a speaker prefix")
+    context = row.get("context", {})
+    characters = context.get("characters", []) if isinstance(context, dict) else []
+    if isinstance(characters, str):
+        characters = [characters]
+    for character in characters:
+        name = _name_before_parenthesis(character).casefold()
+        if name and _contains_form(combined, name):
+            issues.append(f"model output must not contain speaker name: {name}")
+    if _sentence_count(source) not in {2, 3, 4}:
+        issues.append("source must contain 2-4 sentences")
+    return issues
+
+
 def _source_requirements(row: dict[str, Any]) -> tuple[list[str], str]:
     glossary = row.get("source_must", row.get("glossary_terms", row.get("glossary", [])))
     if isinstance(glossary, str):
@@ -133,6 +172,28 @@ def _source_requirements(row: dict[str, Any]) -> tuple[list[str], str]:
         glossary = []
     required_tag = _text(row.get("required_speaker_tag"))
     return [item for item in glossary if isinstance(item, str) and item.strip()], required_tag
+
+
+def _constraint_forms(address: str, terms: list[str]) -> tuple[list[str], list[str]]:
+    must: list[str] = []
+    must_not: list[str] = []
+    if "=" in address:
+        address_forms = [form.strip() for form in address.split("=", 1)[1].split("/") if form.strip()]
+        must.extend(address_forms)
+        if address_forms == ["ta", "ngươi"]:
+            must_not.extend(["tôi", "bạn"])
+        elif address_forms == ["tôi", "bạn"]:
+            must_not.extend(["ta", "ngươi"])
+    for term in terms:
+        if "=" in term:
+            _, value = term.split("=", 1)
+            value = value.strip()
+            if value:
+                must.append(value)
+                canonical = PILOT_TERM_PAIRS.get(term.split("=", 1)[0].strip().casefold())
+                if canonical and canonical != value:
+                    must_not.append(canonical)
+    return list(dict.fromkeys(must)), list(dict.fromkeys(must_not))
 
 
 def source_issues(
@@ -164,35 +225,49 @@ def build_model_prompt(row: dict[str, Any]) -> str:
     context = row.get("context", {})
     if not isinstance(context, dict):
         context = {}
-    address = _text(context.get("address")) or "(none)"
-    if address != "(none)" and ">" not in address and "=" not in address:
-        speaker_match = SPEAKER_TAG_RE.search(_text(row.get("source")))
+    source_must, _required_tag = _source_requirements(row)
+    expected_source = _text(row.get("expected_source"))
+    source = expected_source or _text(row.get("source"))
+    if source:
+        opening = "Translate the source into Vietnamese."
+    else:
+        opening = "Write a new English source (2-4 sentences, one speaker) and translate it into Vietnamese."
+    address = _text(context.get("address"))
+    if address and ">" not in address and "=" not in address:
+        speaker_match = SPEAKER_TAG_RE.search(source)
         if speaker_match:
             speakers = speaker_match.group(0)[1:-1]
             address = f"{speakers} = {address}"
-    source_must, required_tag = _source_requirements(row)
-    lines = [
-        f"register: {context.get('register', row.get('register', 'classic_fantasy'))}",
-        f"characters: {', '.join(map(str, context.get('characters', [])))}",
-        f"address: {address}",
-        f"terms: {', '.join(map(str, context.get('terms', [])))}",
-        f"scene_hint: {row.get('scene_hint', '(none)')}",
-        f"source_must: {json.dumps(source_must, ensure_ascii=False)}",
-        f"required_speaker_tag: {required_tag or '(none)'}",
-        f"must: {json.dumps(row.get('must', []), ensure_ascii=False)}",
-        f"must_not: {json.dumps(row.get('must_not', []), ensure_ascii=False)}",
+    lines: list[str] = []
+    values = [
+        ("register", context.get("register", row.get("register"))),
+        ("characters", ", ".join(map(str, context.get("characters", [])))),
+        ("address", address),
+        ("terms", ", ".join(map(str, context.get("terms", [])))),
+        ("scene_hint", row.get("scene_hint")),
     ]
-    if row.get("contrast_side") == "B":
-        expected_source = row.get("expected_source", row.get("source", ""))
-        source_rule = f"Copy side A source exactly: {expected_source}"
+    for label, value in values:
+        if value is not None and _text(value).strip():
+            lines.append(f"{label}: {_text(value)}")
+    if source_must:
+        lines.append(f"source_must: required English words: {', '.join(source_must)}")
+    must = row.get("must", [])
+    if must:
+        lines.append(f"must: required Vietnamese words: {', '.join(map(str, must))}")
+    if source:
+        lines.append(f"source: {source}")
+        if row.get("contrast_side") == "B":
+            source_rule = f"Copy side A source exactly: {source}"
+        else:
+            source_rule = "Use the source exactly as given and do not write a new source."
     else:
-        source_rule = "Write a new English source that follows the scene_hint and includes source_must. The code adds required_speaker_tag for tagged rows."
+        source_rule = "Do not write names or an A>B: prefix in either source or target; the code adds the tag for tagged rows."
     return (
-        "Translate the source into Vietnamese using this context.\n"
+        opening + "\n"
         + "\n".join(lines)
         + f"\n{source_rule}\n"
         + "Output JSON only with exactly two string keys: source and target. "
-        "Write no explanation, tags, or extra keys.\n"
+        "Write no explanation, tags, names, speaker prefixes, or extra keys.\n"
     )
 
 
@@ -233,12 +308,18 @@ def parse_model_output(
         raise ValueError("model output must contain only source and target")
     source = value.get("source")
     target = value.get("target")
-    if isinstance(source, str):
-        source = _prefix_required_speaker_tag(source, row)
     if expected_source is None and row.get("contrast_side") == "B":
         expected_source = row.get("expected_source")
         if not isinstance(expected_source, str) or not expected_source:
             raise ValueError("contrast side B requires side A source")
+    model_source = source
+    if row.get("contrast_side") == "B" and source == expected_source:
+        model_source = re.sub(r"^\[[^\]]+\]\s*", "", source)
+    output_issues = _model_output_issues(model_source, target, row)
+    if output_issues:
+        raise ValueError("; ".join(output_issues))
+    if isinstance(source, str):
+        source = _prefix_required_speaker_tag(source, row)
     source_failures = source_issues(
         source,
         row,
@@ -397,6 +478,19 @@ def validate_pilot_rows(
         address = row.get("context", {}).get("address") if isinstance(row.get("context"), dict) else None
         if address and (">" not in str(address) or "=" not in str(address)):
             errors.append(f"row {number}: address must be directed as A>B = form/form")
+        characters = row.get("context", {}).get("characters", []) if isinstance(row.get("context"), dict) else []
+        for character in characters if isinstance(characters, list) else [characters]:
+            if re.search(r"\d", _name_before_parenthesis(character)):
+                errors.append(f"row {number}: speaker names must not contain digits")
+        terms = row.get("context", {}).get("terms", []) if isinstance(row.get("context"), dict) else []
+        for term in terms if isinstance(terms, list) else [terms]:
+            key, separator, value = _text(term).partition("=")
+            canonical = PILOT_TERM_PAIRS.get(key.strip().casefold())
+            if not separator or canonical is None or value.strip() != canonical:
+                errors.append(f"row {number}: invalid Vietnamese term pair")
+        expected_must, expected_must_not = _constraint_forms(_text(address), terms if isinstance(terms, list) else [])
+        if row.get("must", []) != expected_must or row.get("must_not", []) != expected_must_not:
+            errors.append(f"row {number}: must/must_not do not match address and terms")
     for row_type, expected in PILOT_TYPE_QUOTAS.items():
         if type_counts.get(row_type, 0) != expected:
             errors.append(f"type {row_type}: expected {expected}, found {type_counts.get(row_type, 0)}")
@@ -458,6 +552,7 @@ def build_pilot_specs(
         scene_hint: str,
         glossary: str,
     ) -> dict[str, Any]:
+        must, must_not = _constraint_forms(f"{name_a}>{name_b} = {address}", terms)
         return {
             "id": f"pilot-{len(specs) + 1:02d}",
             "type": row_type,
@@ -476,8 +571,8 @@ def build_pilot_specs(
             "scene_hint": scene_hint,
             "source_must": [glossary],
             "required_speaker_tag": f"[{name_a}>{name_b}]",
-            "must": [],
-            "must_not": [],
+            "must": must,
+            "must_not": must_not,
         }
 
     for row_type, quota in PILOT_TYPE_QUOTAS.items():
@@ -485,8 +580,8 @@ def build_pilot_specs(
             for _ in range(quota // 2):
                 register = pair_registers[pair_index]
                 pair_index += 1
-                name_a = f"{names[name_number % len(names)]}{name_number + 1}"
-                name_b = f"{names[(name_number + 1) % len(names)]}{name_number + 2}"
+                name_a = names[name_number]
+                name_b = names[name_number + 1]
                 name_number += 2
                 pair_label = f"pilot-{pair_number:02d}"
                 pair_id = f"pilot-pair-{pair_number:02d}"
@@ -495,11 +590,11 @@ def build_pilot_specs(
                 scene = f"A tense {register.replace('_', ' ')} exchange near a damaged beacon."
                 side_a = make_spec(
                     row_type, register, pair_id=pair_id, side="A", name_a=name_a,
-                    name_b=name_b, address="ta/ngươi", terms=[f"{glossary} = vật chỉ dấu"],
+                    name_b=name_b, address="ta/ngươi", terms=[f"{glossary} = {PILOT_TERM_PAIRS[glossary]}"],
                     scene_hint=scene, glossary=glossary,
                 )
                 side_b_address = "tôi/bạn" if row_type == "address-contrast" else "ta/ngươi"
-                side_b_terms = [f"{glossary} = tín hiệu dẫn đường"] if row_type == "term-contrast" else side_a["context"]["terms"]
+                side_b_terms = side_a["context"]["terms"]
                 side_b = make_spec(
                     row_type, register, pair_id=pair_id, side="B", name_a=name_a,
                     name_b=name_b, address=side_b_address, terms=side_b_terms,
@@ -512,13 +607,13 @@ def build_pilot_specs(
             for _ in range(quota):
                 register = single_registers[single_index]
                 single_index += 1
-                name_a = f"{names[name_number % len(names)]}{name_number + 1}"
-                name_b = f"{names[(name_number + 1) % len(names)]}{name_number + 2}"
+                name_a = names[name_number]
+                name_b = names[name_number + 1]
                 name_number += 2
                 glossary = PILOT_GLOSSARY[len(specs) % len(PILOT_GLOSSARY)]
                 specs.append(make_spec(
                     row_type, register, pair_id=None, side=None, name_a=name_a,
-                    name_b=name_b, address="ta/ngươi", terms=[f"{glossary} = vật chỉ dấu"],
+                    name_b=name_b, address="ta/ngươi", terms=[f"{glossary} = {PILOT_TERM_PAIRS[glossary]}"],
                     scene_hint=f"A short {register.replace('_', ' ')} scene involving {glossary}.",
                     glossary=glossary,
                 ))

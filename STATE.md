@@ -15,6 +15,6 @@
 - Decision: preserve manual edits with the final `revision` + `translation_status = 'pending'` compare-and-set; do not weaken those tests.
 - Phase 3 pilot fixes: model source tags are no longer rejected; tagged rows are prefixed in code, and contrast ids use `pilot-01a`/`pilot-01b` style suffixes.
 - Phase 3 parser now removes `<think>` blocks/code fences and decodes the first JSON object; notebook generation uses `max_new_tokens=768`.
-- Notebook records every raw output in `phase3_raw.jsonl`, defaults `DEBUG_LIMIT = 3`, prints debug raw output, and adds a Colab ZIP download cell.
-- Added a regression fixture for fenced JSON without a speaker tag; targeted pytest remains for the user's Python environment.
-- Verification: Python/pytest remains unrun because Python execution is prohibited; PowerShell notebook JSON parsing and `git diff --check` passed.
+- Notebook records every raw output in `phase3_raw.jsonl`, defaults `DEBUG_LIMIT = 3`, selects three types across both registers, prints debug raw output, and adds a Colab ZIP download cell.
+- Phase 3 debug fixes: whole-word baseline-name leakage with a regression test; retries use temperature 0.8 and a fresh seed; model output is one speaker, 2-4 sentences, tag/name-free, while code prefixes tagged rows.
+- Specs use canonical Vietnamese term pairs (including watchtower/tháp canh and sigil/ấn ký), validate every pair, use plain non-baseline names, and derive must/must_not from address and terms; fenced JSON/no-tag regression remains covered. Prompt builder distinguishes new-source vs contrast-source prompts, includes a supplied source, omits empty/internal fields, and labels source_must/must as required English/Vietnamese words. Verification: Python/pytest remains unrun because Python execution is prohibited; PowerShell notebook JSON parsing and `git diff --check` passed.
