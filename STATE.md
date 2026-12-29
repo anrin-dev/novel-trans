@@ -5,12 +5,16 @@
 - Five backend regressions were traced: scoring missed copied context-card clauses and partial English spans; sync rejected completed chapters as stale before provider execution; manual-edit protection depends on the final `pending` guarded write.
 - Phase 3 tooling keeps `pair_id` code-owned (not in the model prompt), requires strict source/target JSON, directed A>B address cards, and validates contrast pairs.
 - The pilot notebook builds 30 code-owned specs directly: 15 rows per register and six TASK types in 10/8/2/3/2/5 quotas; it has no `phase3_source_pool.jsonl` dependency.
-- Side A and non-contrast rows receive a new model-written English source; contrast side B must reuse side A's source exactly. Missing glossary terms, speaker tags, duplicate sources, and baseline30 source/name overlap are rejected.
+- Side A and non-contrast rows receive a new model-written English source; contrast side B must reuse side A's source exactly. Missing glossary terms, duplicate sources, and baseline30 source/name overlap are rejected.
 - Contrast pairs are generated A before B; a failed A skips B and retries the pair up to three times before auto-rejecting both rows.
 - Baseline name extraction covers context characters and names in source speaker tags/attributions.
-- Added three fake-fixture tests in `experiments/baseline/test_phase3_tooling.py`.
+- Added fake-fixture tests in `experiments/baseline/test_phase3_tooling.py`.
 - Added one Colab T4 Run-all notebook using `Qwen/Qwen3-8B`; it verifies the model license and disables thinking.
 - The notebook drafts 30 rows, writes one UTF-8 BOM CSV for approve/edit/reject, then merges and validates after review.
 - Applied root-cause fixes in `backend/app/services/evaluation.py` and `backend/app/api/books.py`; tests were not run here because Python execution is prohibited/unavailable.
 - Decision: preserve manual edits with the final `revision` + `translation_status = 'pending'` compare-and-set; do not weaken those tests.
-- Verification: Python/pytest was not run per instruction; inspect the diff and run the targeted pytest command later in the user's Python environment.
+- Phase 3 pilot fixes: model source tags are no longer rejected; tagged rows are prefixed in code, and contrast ids use `pilot-01a`/`pilot-01b` style suffixes.
+- Phase 3 parser now removes `<think>` blocks/code fences and decodes the first JSON object; notebook generation uses `max_new_tokens=768`.
+- Notebook records every raw output in `phase3_raw.jsonl`, defaults `DEBUG_LIMIT = 3`, prints debug raw output, and adds a Colab ZIP download cell.
+- Added a regression fixture for fenced JSON without a speaker tag; targeted pytest remains for the user's Python environment.
+- Verification: Python/pytest remains unrun because Python execution is prohibited; PowerShell notebook JSON parsing and `git diff --check` passed.

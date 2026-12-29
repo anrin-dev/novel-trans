@@ -20,8 +20,8 @@ from training.phase3_tooling import (
 class Phase3ToolingTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fixtures = [
-            {"id": "fake-1", "register": "classic_fantasy", "pair_id": "pair-1", "contrast_side": "A", "context": {"characters": ["Ari (female)", "Bram (male)"], "address": "Ari>Bram = ta/nguoi"}, "source": "", "target": "O lai day.", "source_must": ["watchtower"], "required_speaker_tag": "[Ari>Bram]", "must": [], "must_not": []},
-            {"id": "fake-2", "register": "classic_fantasy", "pair_id": "pair-1", "contrast_side": "B", "expected_source": "[Ari>Bram] The watchtower burns.", "context": {"characters": ["Ari (female)", "Bram (male)"], "address": "Ari>Bram = toi/ban"}, "source": "[Ari>Bram] The watchtower burns.", "target": "O lai day.", "source_must": ["watchtower"], "required_speaker_tag": "[Ari>Bram]", "must": [], "must_not": []},
+            {"id": "fake-1", "register": "classic_fantasy", "pair_id": "pair-1", "contrast_side": "A", "tagged": True, "context": {"characters": ["Ari (female)", "Bram (male)"], "address": "Ari>Bram = ta/nguoi"}, "source": "", "target": "O lai day.", "source_must": ["watchtower"], "required_speaker_tag": "[Ari>Bram]", "must": [], "must_not": []},
+            {"id": "fake-2", "register": "classic_fantasy", "pair_id": "pair-1", "contrast_side": "B", "tagged": True, "expected_source": "[Ari>Bram] The watchtower burns.", "context": {"characters": ["Ari (female)", "Bram (male)"], "address": "Ari>Bram = toi/ban"}, "source": "[Ari>Bram] The watchtower burns.", "target": "O lai day.", "source_must": ["watchtower"], "required_speaker_tag": "[Ari>Bram]", "must": [], "must_not": []},
             {"id": "fake-3", "register": "modern_scifi", "pair_id": None, "contrast_side": None, "context": {"characters": ["Nora (female)", "Ivo (male)"], "address": "Nora>Ivo = toi/ban"}, "source": "", "target": "Mo cua.", "source_must": ["airlock"], "required_speaker_tag": "[Nora>Ivo]", "must": [], "must_not": []},
         ]
 
@@ -42,8 +42,11 @@ class Phase3ToolingTests(unittest.TestCase):
         valid = json.dumps({"source": "[Ari>Bram] The watchtower burns.", "target": "O lai day."})
         with self.assertRaisesRegex(ValueError, "source missing English glossary"):
             parse_model_output(json.dumps({"source": "[Ari>Bram] Stay here.", "target": "O lai day."}), self.fixtures[0])
-        with self.assertRaisesRegex(ValueError, "source missing required speaker tag"):
-            parse_model_output(json.dumps({"source": "The watchtower burns.", "target": "O lai day."}), self.fixtures[0])
+        untagged = parse_model_output(
+            '<think>brief reasoning</think>\n```json\n{"source":"The watchtower burns.","target":"O lai day."}\n```\ntrailing text',
+            self.fixtures[0],
+        )
+        self.assertEqual(untagged["source"], "[Ari>Bram] The watchtower burns.")
         parse_model_output(valid, self.fixtures[0])
         with self.assertRaisesRegex(ValueError, "duplicates another row"):
             parse_model_output(valid, self.fixtures[0], seen_sources=["[Ari>Bram] The watchtower burns."])
@@ -62,6 +65,12 @@ class Phase3ToolingTests(unittest.TestCase):
             merged = merge_approved_rows(self.fixtures, decisions, blocked_names=baseline30_names(baseline))
             self.assertEqual([row["id"] for row in merged], ["fake-1", "fake-3"])
             self.assertEqual(validate_merged_rows(merged), [])
+
+    def test_contrast_ids_have_unique_side_suffixes(self):
+        from training.phase3_tooling import build_pilot_specs
+
+        rows = build_pilot_specs([], expected_size=30)
+        self.assertEqual([row["id"] for row in rows[:2]], ["pilot-01a", "pilot-01b"])
 
 
 if __name__ == "__main__":

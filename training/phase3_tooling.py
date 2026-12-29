@@ -148,12 +148,10 @@ def source_issues(
     issues: list[str] = []
     if expected_source is not None and source != expected_source:
         issues.append("contrast side B source must match side A exactly")
-    glossary, required_tag = _source_requirements(row)
+    glossary, _required_tag = _source_requirements(row)
     missing_terms = [term for term in glossary if not _contains_form(source, term)]
     if missing_terms:
         issues.append(f"source missing English glossary terms: {missing_terms}")
-    if required_tag and required_tag not in source:
-        issues.append("source missing required speaker tag")
     normalized = _normalized_source(source)
     expected_normalized = _normalized_source(expected_source) if expected_source is not None else ""
     if normalized in {_normalized_source(item) for item in seen_sources} and normalized != expected_normalized:
@@ -188,7 +186,7 @@ def build_model_prompt(row: dict[str, Any]) -> str:
         expected_source = row.get("expected_source", row.get("source", ""))
         source_rule = f"Copy side A source exactly: {expected_source}"
     else:
-        source_rule = "Write a new English source that follows the scene_hint and includes source_must and required_speaker_tag."
+        source_rule = "Write a new English source that follows the scene_hint and includes source_must. The code adds required_speaker_tag for tagged rows."
     return (
         "Translate the source into Vietnamese using this context.\n"
         + "\n".join(lines)
@@ -196,6 +194,29 @@ def build_model_prompt(row: dict[str, Any]) -> str:
         + "Output JSON only with exactly two string keys: source and target. "
         "Write no explanation, tags, or extra keys.\n"
     )
+
+
+def _first_json_object(raw: str) -> dict[str, Any]:
+    cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL | re.IGNORECASE).strip()
+    cleaned = re.sub(r"```(?:json)?", "", cleaned, flags=re.IGNORECASE).replace("```", "").strip()
+    decoder = json.JSONDecoder()
+    for start, character in enumerate(cleaned):
+        if character != "{":
+            continue
+        try:
+            value, _ = decoder.raw_decode(cleaned[start:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            return value
+    raise ValueError("model output must be JSON")
+
+
+def _prefix_required_speaker_tag(source: str, row: dict[str, Any]) -> str:
+    required_tag = _text(row.get("required_speaker_tag"))
+    if row.get("tagged") and required_tag and not source.lstrip().startswith(required_tag):
+        return f"{required_tag} {source.lstrip()}"
+    return source
 
 
 def parse_model_output(
@@ -207,14 +228,13 @@ def parse_model_output(
     seen_sources: Iterable[str] = (),
 ) -> dict[str, str]:
     """Parse strict output; only contrast side B has an exact source constraint."""
-    try:
-        value = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise ValueError("model output must be JSON") from exc
+    value = _first_json_object(raw)
     if not isinstance(value, dict) or set(value) != {"source", "target"}:
         raise ValueError("model output must contain only source and target")
     source = value.get("source")
     target = value.get("target")
+    if isinstance(source, str):
+        source = _prefix_required_speaker_tag(source, row)
     if expected_source is None and row.get("contrast_side") == "B":
         expected_source = row.get("expected_source")
         if not isinstance(expected_source, str) or not expected_source:
@@ -468,6 +488,7 @@ def build_pilot_specs(
                 name_a = f"{names[name_number % len(names)]}{name_number + 1}"
                 name_b = f"{names[(name_number + 1) % len(names)]}{name_number + 2}"
                 name_number += 2
+                pair_label = f"pilot-{pair_number:02d}"
                 pair_id = f"pilot-pair-{pair_number:02d}"
                 pair_number += 1
                 glossary = PILOT_GLOSSARY[len(specs) % len(PILOT_GLOSSARY)]
@@ -484,6 +505,8 @@ def build_pilot_specs(
                     name_b=name_b, address=side_b_address, terms=side_b_terms,
                     scene_hint=scene, glossary=glossary,
                 )
+                side_a["id"] = f"{pair_label}a"
+                side_b["id"] = f"{pair_label}b"
                 specs.extend([side_a, side_b])
         else:
             for _ in range(quota):
