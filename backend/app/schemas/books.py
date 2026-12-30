@@ -2,7 +2,14 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-BookGenre = Literal["general", "xianxia", "fantasy_scifi", "modern"]
+BookGenre = Literal[
+    "general",
+    "xianxia",
+    "fantasy_scifi",
+    "modern",
+    "classic_fantasy",
+    "modern_scifi",
+]
 
 
 class BookCreate(BaseModel):

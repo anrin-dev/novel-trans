@@ -4,16 +4,42 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
 const CONTEXT_LIMIT = 20_000;
 
 const CONTEXT_FIELDS = [
-  { key: "characters", label: "Characters", title: "Nhân vật" },
-  { key: "relationships", label: "Relationships", title: "Quan hệ" },
-  { key: "gender", label: "Gender", title: "Thông tin giới tính" },
+  {
+    key: "characters",
+    label: "Characters",
+    title: "Nhân vật",
+    placeholder: 'VD: Kael (nam, "hắn"); Lyra (nữ, "nàng")…',
+  },
+  {
+    key: "relationships",
+    label: "Relationships",
+    title: "Quan hệ",
+    placeholder: "VD: Kael là sư phụ của Lyra…",
+  },
+  {
+    key: "gender",
+    label: "Gender",
+    title: "Thông tin giới tính",
+    placeholder: "VD: Nhân vật ẩn danh dùng ngôi trung tính…",
+  },
   {
     key: "address",
     label: "Pronouns",
     title: "Đại từ & cách xưng hô",
+    placeholder: "VD: Kael>Lyra = ta/ngươi; Lyra>Kael = thần/bệ hạ…",
   },
-  { key: "terminology", label: "Terminology", title: "Thuật ngữ" },
-  { key: "other", label: "Other", title: "Chỉ dẫn khác" },
+  {
+    key: "terminology",
+    label: "Terminology",
+    title: "Thuật ngữ",
+    placeholder: "VD: Warden = Giám Ngục; watchtower = vọng lâu…",
+  },
+  {
+    key: "other",
+    label: "Other",
+    title: "Chỉ dẫn khác",
+    placeholder: "VD: Giữ giọng văn cổ điển, không bỏ sót đại từ…",
+  },
 ];
 
 const EXTRACTION_FIELDS = [
@@ -24,11 +50,90 @@ const EXTRACTION_FIELDS = [
 ];
 
 const BOOK_GENRES = [
+  { value: "classic_fantasy", label: "Kỳ ảo cổ điển" },
+  { value: "modern_scifi", label: "Khoa huyễn hiện đại" },
   { value: "general", label: "Chung" },
   { value: "xianxia", label: "Tiên hiệp" },
   { value: "fantasy_scifi", label: "Fantasy / Sci-fi" },
   { value: "modern", label: "Hiện đại" },
 ];
+
+function Icon({ name }) {
+  const paths = {
+    sidebarOpen: (
+      <>
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <line x1="9" y1="4" x2="9" y2="20" />
+      </>
+    ),
+    sidebarClose: (
+      <>
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <line x1="9" y1="4" x2="9" y2="20" />
+        <polyline points="15 10 13 12 15 14" />
+      </>
+    ),
+    contextPanel: (
+      <>
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <line x1="15" y1="4" x2="15" y2="20" />
+      </>
+    ),
+    book: (
+      <>
+        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+      </>
+    ),
+    download: (
+      <>
+        <path d="M12 3v12" />
+        <polyline points="7 11 12 16 17 11" />
+        <path d="M4 20h16" />
+      </>
+    ),
+    plus: (
+      <>
+        <line x1="12" y1="5" x2="12" y2="19" />
+        <line x1="5" y1="12" x2="19" y2="12" />
+      </>
+    ),
+    arrowLeft: (
+      <>
+        <line x1="19" y1="12" x2="5" y2="12" />
+        <polyline points="12 19 5 12 12 5" />
+      </>
+    ),
+    arrowRight: (
+      <>
+        <line x1="5" y1="12" x2="19" y2="12" />
+        <polyline points="12 5 19 12 12 19" />
+      </>
+    ),
+    close: (
+      <>
+        <line x1="18" y1="6" x2="6" y2="18" />
+        <line x1="6" y1="6" x2="18" y2="18" />
+      </>
+    ),
+  };
+  return (
+    <svg
+      aria-hidden="true"
+      className="ui-icon"
+      fill="none"
+      height="15"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="1.75"
+      viewBox="0 0 24 24"
+      width="15"
+    >
+      {paths[name]}
+    </svg>
+  );
+}
 
 const emptyContext = () =>
   Object.fromEntries(CONTEXT_FIELDS.map(({ key }) => [key, ""]));
@@ -136,7 +241,7 @@ function CharacterCounter({ value, label }) {
 function ContextFields({ value, onChange, disabled = false, prefix }) {
   return (
     <div className="context-fields">
-      {CONTEXT_FIELDS.map(({ key, title }) => {
+      {CONTEXT_FIELDS.map(({ key, title, placeholder }) => {
         const id = `${prefix}-${key}`;
         return (
           <label className="field-block" htmlFor={id} key={key}>
@@ -144,8 +249,9 @@ function ContextFields({ value, onChange, disabled = false, prefix }) {
             <textarea
               disabled={disabled}
               id={id}
+              name={id}
               onChange={(event) => onChange(key, event.target.value)}
-              placeholder="Thêm ghi chú nếu cần"
+              placeholder={placeholder ?? "Thêm ghi chú nếu cần…"}
               rows={3}
               value={value[key]}
             />
@@ -164,7 +270,7 @@ function App() {
   const [bookTitle, setBookTitle] = useState("");
   const [chapterTitle, setChapterTitle] = useState("");
   const [sourceText, setSourceText] = useState("");
-  const [newBookGenre, setNewBookGenre] = useState("general");
+  const [newBookGenre, setNewBookGenre] = useState("classic_fantasy");
   const [chapterInsertPosition, setChapterInsertPosition] = useState("end");
   const [newContext, setNewContext] = useState(emptyContext);
   const [bookContextFields, setBookContextFields] = useState(emptyContext);
@@ -422,6 +528,16 @@ function App() {
 
   useEffect(() => () => controllerRef.current?.abort(), []);
 
+  useEffect(() => {
+    if (!translationDirty) return undefined;
+    const handleBeforeUnload = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [translationDirty]);
+
   async function submitBook(event) {
     event.preventDefault();
     const title = bookTitle.trim();
@@ -437,7 +553,7 @@ function App() {
       setBooks((current) => [created, ...current]);
       setSelectedBookId(String(created.id));
       setBookTitle("");
-      setNewBookGenre("general");
+      setNewBookGenre("classic_fantasy");
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -1021,9 +1137,9 @@ function App() {
             onClick={() => setSidebarCollapsed((current) => !current)}
             type="button"
           >
-            <span aria-hidden="true">{sidebarCollapsed ? "☰" : "⇤"}</span>
+            <Icon name={sidebarCollapsed ? "sidebarOpen" : "sidebarClose"} />
           </button>
-          <a className="brand" href="/" aria-label="NovelTrans">
+          <a className="brand" href="/" aria-label="NovelTrans" translate="no">
             <span className="brand-mark" aria-hidden="true">N</span>
             <h1>Novel<span>Trans</span></h1>
           </a>
@@ -1035,14 +1151,14 @@ function App() {
           onClick={() => setContextOpen((current) => !current)}
           type="button"
         >
-          <span aria-hidden="true">▧</span> Ngữ cảnh
+          <Icon name="contextPanel" /> Ngữ cảnh
         </button>
-        <div className="runtime-state" aria-label="Inference provider status">
+        <div className="runtime-state" aria-label="Trạng thái mô hình dịch">
           <span className="status-dot" />
           <span>{runtimeProvider === "openai_compat" ? "Cloud API" : "Ollama"}</span>
-          <strong>{runtimeModel}</strong>
+          <strong translate="no">{runtimeModel}</strong>
           <span className="runtime-separator" aria-hidden="true" />
-          <span>{runtimeProvider === "openai_compat" ? "Hosted inference" : "Local inference"}</span>
+          <span>{runtimeProvider === "openai_compat" ? "Cloud" : "Chạy tại máy"}</span>
         </div>
       </header>
 
@@ -1090,8 +1206,9 @@ function App() {
                 autoComplete="off"
                 id="book-title"
                 maxLength={300}
+                name="book-title"
                 onChange={(event) => setBookTitle(event.target.value)}
-                placeholder="Tên sách mới"
+                placeholder="Tên sách mới…"
                 value={bookTitle}
               />
               <button
@@ -1099,7 +1216,7 @@ function App() {
                 className="icon-button create-book-button"
                 disabled={creating || !bookTitle.trim()}
                 type="submit"
-              >+</button>
+              ><Icon name="plus" /></button>
             </form>
 
             <div className="book-list" aria-live="polite">
@@ -1118,7 +1235,7 @@ function App() {
                   }}
                   type="button"
                 >
-                  <span className="book-glyph" aria-hidden="true">▤</span>
+                  <span className="book-glyph" aria-hidden="true"><Icon name="book" /></span>
                   <span className="book-copy">
                     <strong>{book.title}</strong>
                     <small>
@@ -1186,7 +1303,7 @@ function App() {
 
           <div className="model-note">
             <span className="model-label">{runtimeProvider === "openai_compat" ? "CLOUD MODEL" : "LOCAL MODEL"}</span>
-            <strong>{runtimeModel}</strong>
+            <strong translate="no">{runtimeModel}</strong>
           </div>
         </aside>
 
@@ -1201,7 +1318,7 @@ function App() {
                 <div className="workspace-actions">
                   <details className="export-menu">
                     <summary className="secondary-button">
-                      <span aria-hidden="true">↓</span> Xuất bản dịch
+                      <Icon name="download" /> Xuất bản dịch
                     </summary>
                     <div className="export-options">
                       <div className="export-option-group">
@@ -1240,7 +1357,7 @@ function App() {
                   </details>
                   <details className="chapter-creation" ref={chapterCreationRef}>
                     <summary className="secondary-button">
-                      <span aria-hidden="true">+</span> Thêm chương
+                      <Icon name="plus" /> Thêm chương
                     </summary>
                     <form onSubmit={submitChapter}>
                       <h3>Chương mới</h3>
@@ -1338,13 +1455,13 @@ function App() {
                           disabled={selectedChapterIndex <= 0}
                           onClick={() => chooseChapter(selectedChapterIndex - 1)}
                           type="button"
-                        >←</button>
+                        ><Icon name="arrowLeft" /></button>
                         <button
                           aria-label="Chương tiếp theo"
                           disabled={selectedChapterIndex < 0 || selectedChapterIndex >= chapters.length - 1}
                           onClick={() => chooseChapter(selectedChapterIndex + 1)}
                           type="button"
-                        >→</button>
+                        ><Icon name="arrowRight" /></button>
                       </div>
                       <button
                         className="secondary-button"
@@ -1388,7 +1505,6 @@ function App() {
                   <div className="translation-columns">
                     <article className="text-panel source-panel" aria-label="Văn bản nguồn tiếng Anh">
                       <div className="column-heading">
-                        <span className="column-index">01</span>
                         <span>VĂN BẢN NGUỒN</span>
                         <span className="language-tag">EN</span>
                       </div>
@@ -1398,7 +1514,6 @@ function App() {
                     </article>
                     <article className="text-panel translated-panel" aria-label="Bản dịch tiếng Việt">
                       <div className="column-heading">
-                        <span className="column-index">02</span>
                         <span>BẢN DỊCH</span>
                         <span className="language-tag">VI</span>
                       </div>
@@ -1410,6 +1525,12 @@ function App() {
                           onChange={(event) => {
                             setTranslationDraft(event.target.value);
                             setTranslationNotice("");
+                          }}
+                          onKeyDown={(event) => {
+                            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+                              event.preventDefault();
+                              saveTranslation();
+                            }
                           }}
                           spellCheck
                           value={translationDraft}
@@ -1498,14 +1619,14 @@ function App() {
                 className="icon-button inspector-close"
                 onClick={() => setContextOpen(false)}
                 type="button"
-              >×</button>
+              ><Icon name="close" /></button>
             </div>
             <div className="context-tabs" role="tablist" aria-label="Phạm vi ngữ cảnh">
               {[
                 ["book", "Toàn sách"],
                 ["chapter", "Chương này"],
                 ["preview", "Xem trước"],
-                 ["saved", "Xem ghi chú đã lưu"],
+                ["saved", "Đã lưu"],
               ].map(([tab, label]) => (
                 <button
                   aria-controls="context-panel"

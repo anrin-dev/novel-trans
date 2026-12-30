@@ -27,6 +27,79 @@ PROMPT_VERSION = "novel-translation-v13"
 TARGET_CHUNK_CHARS = 2_000
 _PARAGRAPH_BREAK = re.compile(r"((?:\r?\n[ \t]*){2,})")
 _MAX_INVENTED_HEADING_CHARS = 80
+_ENVELOPE_TAG_RE = re.compile(r"</?(?:context|source)\b[^>]*>", re.IGNORECASE)
+_STRUCTURED_SECTION_MAP = {
+    "register": "register",
+    "characters": "characters",
+    "pronouns": "address",
+    "address": "address",
+    "terminology": "terms",
+    "terms": "terms",
+}
+_FREEFORM_SECTION_HEADERS = {"relationships", "gender", "other"}
+
+
+def _sanitize_context_text(text: str) -> str:
+    """Prevent envelope tag breakout while preserving literal '>' and quotes for LoRA cards."""
+    return _ENVELOPE_TAG_RE.sub("", text)
+
+
+def _format_context_lines(notes: list[str], default_register: str) -> tuple[str, list[str]]:
+    register = default_register
+    characters: list[str] = []
+    addresses: list[str] = []
+    terms: list[str] = []
+    other_lines: list[str] = []
+
+    for note in notes:
+        current_section: str | None = None
+        for raw_line in _sanitize_context_text(note).splitlines():
+            stripped = raw_line.strip()
+            if not stripped:
+                current_section = None
+                continue
+            header_match = re.match(r"^([A-Za-z]+)\s*:\s*(.*)$", stripped)
+            if header_match:
+                key = header_match.group(1).lower()
+                rest = header_match.group(2).strip()
+                mapped = _STRUCTURED_SECTION_MAP.get(key)
+                if mapped is not None:
+                    current_section = mapped
+                    if rest:
+                        if mapped == "register" and rest in {"classic_fantasy", "modern_scifi"}:
+                            register = rest
+                        elif mapped == "characters":
+                            characters.append(rest)
+                        elif mapped == "address":
+                            addresses.append(rest)
+                        elif mapped == "terms":
+                            terms.append(rest)
+                    continue
+                if key in _FREEFORM_SECTION_HEADERS:
+                    current_section = None
+                    other_lines.append(stripped)
+                    continue
+            if current_section == "register" and stripped in {"classic_fantasy", "modern_scifi"}:
+                register = stripped
+            elif current_section == "characters":
+                characters.append(stripped.lstrip("-*• ").strip())
+            elif current_section == "address":
+                addresses.append(stripped.lstrip("-*• ").strip())
+            elif current_section == "terms":
+                terms.append(stripped.lstrip("-*• ").strip())
+            else:
+                other_lines.append(stripped)
+
+    lines = [f"register: {register}"]
+    if characters:
+        lines.append("characters: " + ", ".join(characters))
+    if addresses:
+        lines.append("address: " + "; ".join(addresses))
+    if terms:
+        lines.append("terms: " + ", ".join(terms))
+    if other_lines:
+        lines.append("notes: " + "\n".join(other_lines))
+    return register, lines
 
 CONTEXT_EXTRACTION_SYSTEM_PROMPT = """You extract translation context from English literary fiction.
 Return only valid JSON with exactly these four array keys: characters,
@@ -273,15 +346,16 @@ class TranslationService:
             book_notes,
             manual_notes,
         )
-        context_lines = [
-            f"register: {'classic_fantasy' if self.genre == 'xianxia' else 'modern_scifi'}"
-        ]
+        default_register = (
+            "classic_fantasy"
+            if self.genre in {"xianxia", "classic_fantasy"}
+            else "modern_scifi"
+        )
         notes = [note for note in (composed.book_notes, composed.chapter_notes) if note]
-        if notes:
-            context_lines.append("notes: " + "\n".join(escape(note) for note in notes))
+        register, context_lines = _format_context_lines(notes, default_register)
         return build_context_prompt(
             source_text,
-            register="classic_fantasy" if self.genre == "xianxia" else "modern_scifi",
+            register=register,
             previous=sliding_context or "...",
             context_text="\n".join(context_lines),
         )

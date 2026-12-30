@@ -69,6 +69,16 @@ def test_address_matching_supports_multiple_directed_pairs():
     assert pronoun_omission("Ta gọi ngươi.", context) is True
 
 
+def test_address_matching_does_not_count_pronouns_inside_fixed_phrases():
+    context = {"address": "A>B = ta/t\u00f4i"}
+    output = "Ch\u00fang ta v\u00e0 ng\u01b0\u1eddi ta n\u00f3i ch\u00fang t\u00f4i."
+
+    assert address_accuracy(output, context) == (0, 2)
+    assert pronoun_omission(output, context) is True
+    assert address_accuracy("Ta n\u00f3i t\u00f4i.", context) == (2, 2)
+    assert pronoun_omission("Ta n\u00f3i t\u00f4i.", context) is False
+
+
 def test_must_matching_uses_nfc_casefolding_and_whole_words():
     check = post_check(
         "Hello.",

@@ -39,6 +39,21 @@ def _contains_whole_term(text: str, term: str) -> bool:
     ) is not None
 
 
+def _contains_pronoun(text: str, pronoun: str) -> bool:
+    """Match address pronouns, excluding common Vietnamese fixed phrases."""
+    normalized_text = _normalized(text)
+    normalized_pronoun = _normalized(pronoun)
+    if normalized_pronoun not in {"ta", "tôi"}:
+        return _contains_whole_term(text, pronoun)
+    pattern = re.compile(rf"(?<!\w){re.escape(normalized_pronoun)}(?!\w)")
+    for match in pattern.finditer(normalized_text):
+        prefix = normalized_text[:match.start()].rstrip()
+        if re.search(r"(?:chúng|người)$", prefix):
+            continue
+        return True
+    return False
+
+
 def _address_forms(context: dict[str, Any]) -> list[str]:
     address = context.get("address")
     if not isinstance(address, str):
@@ -168,12 +183,12 @@ def address_accuracy(output: str, context: dict[str, Any]) -> tuple[int, int]:
     forms = _address_forms(context)
     if not forms:
         return 0, 0
-    return sum(_contains_whole_term(output, form) for form in forms), len(forms)
+    return sum(_contains_pronoun(output, form) for form in forms), len(forms)
 
 
 def pronoun_omission(output: str, context: dict[str, Any]) -> bool:
     output = strip_speaker_tags(output)
-    return any(not _contains_whole_term(output, form) for form in _address_forms(context))
+    return any(not _contains_pronoun(output, form) for form in _address_forms(context))
 
 
 def post_check(
