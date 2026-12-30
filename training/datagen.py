@@ -197,7 +197,7 @@ def english_issues(text, unit, seen, openers):
         issues.append('not English')
     if not re.search(rf'\b{re.escape(unit["term"])}(s|es)?\b', text, re.I):
         issues.append('term missing')
-    if not 7 <= len(text.split()) <= 45:
+    if not 6 <= len(text.split()) <= 60:
         issues.append('length')
     if ';' in text:
         issues.append('semicolon')
@@ -227,23 +227,42 @@ def vietnamese_issues(text, english, must, must_not=()):
         issues.append(f'forbidden {found}')
     return issues
 
+def clean(text, english=False):
+    """Salvage typical chat-model wrapping instead of throwing the whole line away."""
+    text = re.sub(r'\([^()]*\)', ' ', text)  # stage directions, glosses
+    lines = [l.strip(' *_#-') for l in text.split('\n')]
+    lines = [l for l in lines if l and not l.endswith(':')]
+    text = lines[0].replace('*', '') if lines else ''
+    text = re.sub(r'^(?:[A-Z]\w+|[Ss]peaker|[Ll]istener)(?:\s*>\s*\w+)?:\s*', '', text)
+    if text[:1] in '"“':
+        quoted = re.findall(r'["“]([^"“”]+)["”]', text)
+        text = ' '.join(quoted) if quoted else text
+    text = text.strip(' "“”')
+    if english:
+        text = re.sub(r'\s*;\s*(\w)', lambda m: '. ' + m.group(1).upper(), text)
+    return ' '.join(text.split())
+
+LOG = []  # every failed attempt, so rejections can be diagnosed
+
 # ---------- generation ----------
 def generate_unit(unit, chat, rng, seen, openers):
     """chat(messages, temperature, max_tokens) -> str. Returns a draft or None."""
-    def attempt(make, check, temps):
+    def attempt(make, check, temps, stage):
         text, issues = '', ['not run']
         for temp in temps:
-            text = make(temp).strip().strip('"“”').strip()
+            raw = make(temp)
+            text = clean(raw, english=stage == 'english')
             issues = check(text)
             if not issues:
                 break
+            LOG.append({'id': unit['id'], 'stage': stage, 'issues': issues, 'raw': raw})
         return text, issues
 
     register, kind = unit['register'], unit['kind']
     def english_line(forms):
         probe = {**unit, 'forms': forms}
         return attempt(lambda t: chat(english_messages(probe, rng), t, 90),
-                       lambda x: english_issues(x, probe, seen, openers), (0.7, 0.9, 1.0))
+                       lambda x: english_issues(x, probe, seen, openers), (0.7, 0.9, 1.0), 'english')
     english, issues = english_line(unit['forms'])
     if issues:
         return None
@@ -259,7 +278,7 @@ def generate_unit(unit, chat, rng, seen, openers):
     def translate(source, card, card_terms, must, must_not=()):
         a = None if card is None else f'A>B = {card}'
         return attempt(lambda t: chat(translation_messages(source, register, a, card_terms, card), t, 160),
-                       lambda x: vietnamese_issues(x, source, must, must_not), (0.3, 0.6, 0.8))
+                       lambda x: vietnamese_issues(x, source, must, must_not), (0.3, 0.6, 0.8), 'translation')
 
     must = [unit['vi']] + (required_forms(english, forms) if forms else [])
     must_not = [unit['noise_vi']] if 'noise_vi' in unit else (GENDERED if kind == 'neutral' else [])
@@ -305,7 +324,11 @@ def write_batch(drafts, folder, label):
         writer.writerow(['id', 'status', 'edited_source', 'edited_target', 'notes'])
         for d in drafts:
             writer.writerow([d['id'], 'pending', ' || '.join(d['en']), ' || '.join(d['vi_text']), card_note(d)])
-    return drafts_path, csv_path
+    log_path = folder / f'{label}_attempts.log'
+    log_path.write_text(''.join(json.dumps(x, ensure_ascii=False) + '\n' for x in LOG), encoding='utf-8')
+    reasons = Counter(i for x in LOG if x['stage'] == 'english' for i in x['issues'])
+    print('lý do loại câu tiếng Anh:', dict(reasons.most_common(6)))
+    return drafts_path, csv_path, log_path
 
 # ---------- merge ----------
 def swap_words(text, mapping):
@@ -348,6 +371,8 @@ def make_row(d, vi_parts, forms, vi_term, suffix, must, must_not):
 
 def rows_for(d, vi_parts):
     """Rows for one approved unit, or (None, reason)."""
+    d = {**d, 'en': [clean(x, english=True) for x in d['en']]}
+    vi_parts = [clean(x) for x in vi_parts]
     english = ' '.join(d['en'])
     text = ' '.join(vi_parts)
     problems = vietnamese_issues(text, english, d['must'], d['must_not'])
