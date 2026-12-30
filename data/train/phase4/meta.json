@@ -1,35 +1,42 @@
 {
   "system_prompt": "Translate <source> from English into Vietnamese, follow <context>, output only the translation, no speaker tags.",
   "system_prompt_sha256": "9ca584477c9f7b36f1ed00fb33bd9d2d827bb2b484f95f7c9ddf4e795f1a70a4",
-  "split_mode": "grouped_val_ratio_0.2",
+  "split_mode": "explicit_val_file",
   "seed": 42,
   "inputs": [
-    "data\\train\\phase3_pilot_train.jsonl"
+    "data\\train\\train.jsonl"
   ],
-  "val_input": null,
+  "val_input": "data\\train\\val.jsonl",
   "train": {
-    "count": 22,
+    "count": 720,
     "registers": {
-      "classic_fantasy": 8,
-      "modern_scifi": 14
+      "classic_fantasy": 360,
+      "modern_scifi": 360
     },
     "types": {
-      "address-contrast": 4,
-      "hand-edited style": 10,
-      "term-contrast": 8
+      "address-contrast": 240,
+      "hand-edited style": 120,
+      "mid-chunk address switch": 60,
+      "noise or conflicting previous": 60,
+      "term-contrast": 180,
+      "unknown info → neutral": 60
     },
-    "tagged": 22
+    "tagged": 272
   },
   "val": {
-    "count": 5,
+    "count": 70,
     "registers": {
-      "classic_fantasy": 5
+      "classic_fantasy": 44,
+      "modern_scifi": 26
     },
     "types": {
-      "address-contrast": 4,
-      "hand-edited style": 1
+      "address-contrast": 28,
+      "hand-edited style": 15,
+      "noise or conflicting previous": 3,
+      "term-contrast": 14,
+      "unknown info → neutral": 10
     },
-    "tagged": 5
+    "tagged": 25
   },
-  "dry_run_warning": true
+  "dry_run_warning": false
 }

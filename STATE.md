@@ -3,11 +3,11 @@
 - Pending local edit: `backend/app/services/evaluation.py` + `tests/test_evaluation.py` exclude `"chúng ta"` / `"người ta"` / `"chúng tôi"` from pronoun matching (needs pytest + `--rescore`).
 - Official held-out test ready in `data/eval/`: `test_pairs_tagged.jsonl`, `test_pairs_untagged.jsonl` (200 rows: 60 address pairs, 40 term pairs), `test_chapters.jsonl` (2 chapters, not yet run; `num_predict=1024`).
 - Base test baseline frozen in `experiments/frozen_test/` (pre-rescore): tagged term 93.8%, addr 52.9%, flip 40.0%, tag_echo 57.5%; untagged term 93.8%, addr 53.3%, flip 46.0%, tag_echo 0.0%.
-- Phase 3: pilot approved (27 rows). Generator `sail/Sailor2-8B-Chat` (Apache 2.0) in `training/datagen.py` + `training/datagen_colab.ipynb` (commit `a981886`). Kaggle T4 x2 batches 1–2 (`SEED=2`, `BATCH_SIZE=90`) running/pending review.
-- Phase 4 ready to run on GPU:
-  - `training/prepare_phase4_chat.py` renders exact chat-format `train_chat.jsonl`/`val_chat.jsonl` + `meta.json` + zip using the shared renderer; rejects `split='test'` and speaker tags in target; groups contrast pairs when using `--val-ratio`.
-  - `training/phase4_qlora_colab.ipynb` (Colab T4 / Kaggle T4 x2): QLoRA on `Qwen/Qwen2.5-3B-Instruct`, verified completion-only loss, adaptive `eval_steps`, early stop on `eval_loss`, 2-row val sanity gen, fp16 merge, `llama.cpp` GGUF `Q4_K_M` export, artifacts zip.
-  - `training/Modelfile` updated with matching Qwen2.5 ChatML template, `PARAMETER stop <|im_end|>`, `PARAMETER num_ctx 8192`, `PARAMETER temperature 0`.
-  - Tests: `experiments/baseline/test_phase4_chat.py` (3/3 ok); notebook JSON & Python AST validated.
+- Phase 3 COMPLETE: all 7 `s2` batches reviewed (606 rows: 374 approve, 194 edit, 38 reject = 93.7% keep). Merged via `datagen.merge('data/datagen_merge', 'data/train')`:
+  - `data/train/train.jsonl` = **720/720**, `data/train/val.jsonl` = **70/70**; 0 missing in both registers; 0 validator errors.
+  - Leakage check vs `test_pairs_tagged.jsonl` and `baseline30.jsonl`: 0 name overlap, 0 exact source overlap.
+  - 1 skipped draft (`s2-0309: missing ['anh']`).
+- Phase 4 dry-run COMPLETE on Kaggle T4 (22 pilot rows, 37s): `eval_loss` 2.02 -> 1.87; speaker-tag echo 0/2; pronoun flipped (`Ngươi`/`Ngài`); GGUF export & all 3 Kaggle fixes integrated (`warmup_steps`, `peft` `torchao` bypass, `transformers 5` `extra_special_tokens` cleanup).
+- Official Phase 4 dataset BUILT: `data/train/phase4/{train_chat.jsonl,val_chat.jsonl,meta.json}` (720 train + 70 val) + `data/train/phase4.zip`.
 - Decisions: never use `pip install -e` (Vietnamese path breaks Python 3.12 `.pth`); do not tune train data on held-out test; preserve manual-edit CAS guard.
-- Next: dry-run Phase 4 notebook with pilot JSONL (`EXPORT_GGUF=False` first if desired), finish Kaggle datagen review/merge to 720+70, run full Phase 4 + GGUF export, then Phase 5 eval & McNemar stats.
+- Next: push notebook + `data/train/phase4/`, run full 720+70 QLoRA + GGUF `Q4_K_M` export on Kaggle T4 x2, load into Ollama, run Phase 5 eval (4 configs + 2 chapters + McNemar stats).
