@@ -144,7 +144,7 @@ def english_messages(unit, rng):
         history = [(f'Write 2 short sentences of narration. {plain}', rng.choice(NARRATION_EXAMPLES))]
     else:
         ask = (f'Story: {register}. {FORMS[unit["forms"]][2]} Situation: {unit["topic"]}. The speaker says 2 short sentences to the listener, '
-               f'using "I" and "you". Include the word "{unit["term"]}". No names. {plain}')
+               'using "I" and "you".' + ('' if unit.get('no_term') else f' Include the word "{unit["term"]}".') + f' No names. {plain}')
         history = [(f'Write 2 short sentences one person says to another. {plain}', e) for e in rng.sample(EXAMPLES, 2)]
     messages = []
     for user, answer in history:
@@ -195,7 +195,7 @@ def english_issues(text, unit, seen, openers):
     issues = shape_issues(text)
     if any(c.isalpha() and ord(c) > 127 for c in text):
         issues.append('not English')
-    if not re.search(rf'\b{re.escape(unit["term"])}(s|es)?\b', text, re.I):
+    if not unit.get('no_term') and not re.search(rf'\b{re.escape(unit["term"])}(s|es)?\b', text, re.I):
         issues.append('term missing')
     if not 6 <= len(text.split()) <= 60:
         issues.append('length')
@@ -240,7 +240,14 @@ def clean(text, english=False):
     text = text.strip(' "“”')
     if english:
         text = re.sub(r'\s*;\s*(\w)', lambda m: '. ' + m.group(1).upper(), text)
-    return ' '.join(text.split())
+    return re.sub(r'\s+([,.!?;:])', r'\1', ' '.join(text.split()))
+
+def localise(text, card_terms):
+    """Put the glossary word in when the model left the English term untranslated."""
+    for line in card_terms:
+        en, vi = line.split(' = ')
+        text = re.sub(rf'(?<!\w){re.escape(en)}(es|s)?(?!\w)', vi, text, flags=re.I)
+    return text
 
 LOG = []  # every failed attempt, so rejections can be diagnosed
 
@@ -259,8 +266,8 @@ def generate_unit(unit, chat, rng, seen, openers):
         return text, issues
 
     register, kind = unit['register'], unit['kind']
-    def english_line(forms):
-        probe = {**unit, 'forms': forms}
+    def english_line(forms, **extra):
+        probe = {**unit, 'forms': forms, **extra}
         return attempt(lambda t: chat(english_messages(probe, rng), t, 90),
                        lambda x: english_issues(x, probe, seen, openers), (0.7, 0.9, 1.0), 'english')
     english, issues = english_line(unit['forms'])
@@ -277,7 +284,7 @@ def generate_unit(unit, chat, rng, seen, openers):
 
     def translate(source, card, card_terms, must, must_not=()):
         a = None if card is None else f'A>B = {card}'
-        return attempt(lambda t: chat(translation_messages(source, register, a, card_terms, card), t, 160),
+        return attempt(lambda t: localise(chat(translation_messages(source, register, a, card_terms, card), t, 160), card_terms),
                        lambda x: vietnamese_issues(x, source, must, must_not), (0.3, 0.6, 0.8), 'translation')
 
     must = [unit['vi']] + (required_forms(english, forms) if forms else [])
@@ -286,13 +293,14 @@ def generate_unit(unit, chat, rng, seen, openers):
     draft = {**unit, 'en': [english], 'vi_text': [target], 'must': must, 'must_not': must_not, 'previous': None}
 
     if kind == 'switch':
-        second, bad = english_line(unit['forms_b'])
+        second, bad = english_line(unit['forms_b'], no_term=True,
+                                   topic='reacting to a discovery that changes everything between them')
         if bad:
             return None
         seen.add(second.casefold())
         trigger = unit['trigger'].format(S=unit['speaker'], L=unit['listener'])
         mid, mid_bad = translate(trigger, None, [], [unit['speaker'], unit['listener']])
-        must2 = [unit['vi']] + required_forms(second, unit['forms_b'])
+        must2 = required_forms(second, unit['forms_b'])
         target2, bad2 = translate(second, unit['forms_b'], [term_line], must2)
         draft.update(en=[english, trigger, second], vi_text=[target, mid, target2], must=sorted(set(must + must2)))
         problems += mid_bad + bad2
