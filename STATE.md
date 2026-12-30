@@ -1,20 +1,13 @@
 # Project state
-- Phase 0 survey approved; keep local-first app, manual context notes, Sailor2 config, OPUS-100 scripts, and BLEU/chrF++ metrics.
-- Phase 1 complete: shared context builder and JSONL validator in `backend/app/services/context.py`.
-- Phase 2 complete: shared prompt, tag stripping, English/non-Latin flags, context-card-copy detection, offline rescore, and manual CSV.
-- Five backend regressions were traced: scoring missed copied context-card clauses and partial English spans; sync rejected completed chapters as stale before provider execution; manual-edit protection depends on the final `pending` guarded write.
-- Phase 3 tooling keeps `pair_id` code-owned (not in the model prompt), requires strict source/target JSON, directed A>B address cards, and validates contrast pairs.
-- The pilot notebook builds 30 code-owned specs directly: 15 rows per register and six TASK types in 10/8/2/3/2/5 quotas; it has no `phase3_source_pool.jsonl` dependency.
-- Side A and non-contrast rows receive a new model-written English source; contrast side B must reuse side A's source exactly. Missing glossary terms, duplicate sources, and baseline30 source/name overlap are rejected.
-- Contrast pairs are generated A before B; a failed A skips B and retries the pair up to three times before auto-rejecting both rows.
-- Baseline name extraction covers context characters and names in source speaker tags/attributions.
-- Added fake-fixture tests in `experiments/baseline/test_phase3_tooling.py`.
-- Added one Colab T4 Run-all notebook using `Qwen/Qwen3-8B`; it verifies the model license and disables thinking.
-- The notebook drafts 30 rows, writes one UTF-8 BOM CSV for approve/edit/reject, then merges and validates after review.
-- Applied root-cause fixes in `backend/app/services/evaluation.py` and `backend/app/api/books.py`; tests were not run here because Python execution is prohibited/unavailable.
-- Decision: preserve manual edits with the final `revision` + `translation_status = 'pending'` compare-and-set; do not weaken those tests.
-- Phase 3 pilot fixes: model source tags are no longer rejected; tagged rows are prefixed in code, and contrast ids use `pilot-01a`/`pilot-01b` style suffixes.
-- Phase 3 parser now removes `<think>` blocks/code fences and decodes the first JSON object; notebook generation uses `max_new_tokens=768`.
-- Notebook records every raw output in `phase3_raw.jsonl`, defaults `DEBUG_LIMIT = 3`, selects three types across both registers, prints debug raw output, and adds a Colab ZIP download cell.
-- Phase 3 debug fixes: whole-word baseline-name leakage with a regression test; retries use temperature 0.8 and a fresh seed; model output is one speaker, 2-4 sentences, tag/name-free, while code prefixes tagged rows.
-- Specs use canonical Vietnamese term pairs (including watchtower/tháp canh and sigil/ấn ký), validate every pair, use plain non-baseline names, and derive must/must_not from address and terms; fenced JSON/no-tag regression remains covered. Prompt builder distinguishes new-source vs contrast-source prompts, includes a supplied source, omits empty/internal fields, and labels source_must/must as required English/Vietnamese words. Verification: Python/pytest remains unrun because Python execution is prohibited; PowerShell notebook JSON parsing and `git diff --check` passed.
+- Phase 0–2 complete: shared prompt (`backend/app/services/context.py`), validator, eval script (`training/evaluate_context_phase2.py`), offline rescore, manual CSV.
+- Pending local edit: `backend/app/services/evaluation.py` + `tests/test_evaluation.py` exclude `"chúng ta"` / `"người ta"` / `"chúng tôi"` from pronoun matching (needs pytest + `--rescore`).
+- Official held-out test ready in `data/eval/`: `test_pairs_tagged.jsonl`, `test_pairs_untagged.jsonl` (200 rows: 60 address pairs, 40 term pairs), `test_chapters.jsonl` (2 chapters, not yet run; `num_predict=1024`).
+- Base test baseline frozen in `experiments/frozen_test/` (pre-rescore): tagged term 93.8%, addr 52.9%, flip 40.0%, tag_echo 57.5%; untagged term 93.8%, addr 53.3%, flip 46.0%, tag_echo 0.0%.
+- Phase 3: pilot approved (27 rows). Generator `sail/Sailor2-8B-Chat` (Apache 2.0) in `training/datagen.py` + `training/datagen_colab.ipynb` (commit `a981886`). Kaggle T4 x2 batches 1–2 (`SEED=2`, `BATCH_SIZE=90`) running/pending review.
+- Phase 4 ready to run on GPU:
+  - `training/prepare_phase4_chat.py` renders exact chat-format `train_chat.jsonl`/`val_chat.jsonl` + `meta.json` + zip using the shared renderer; rejects `split='test'` and speaker tags in target; groups contrast pairs when using `--val-ratio`.
+  - `training/phase4_qlora_colab.ipynb` (Colab T4 / Kaggle T4 x2): QLoRA on `Qwen/Qwen2.5-3B-Instruct`, verified completion-only loss, adaptive `eval_steps`, early stop on `eval_loss`, 2-row val sanity gen, fp16 merge, `llama.cpp` GGUF `Q4_K_M` export, artifacts zip.
+  - `training/Modelfile` updated with matching Qwen2.5 ChatML template, `PARAMETER stop <|im_end|>`, `PARAMETER num_ctx 8192`, `PARAMETER temperature 0`.
+  - Tests: `experiments/baseline/test_phase4_chat.py` (3/3 ok); notebook JSON & Python AST validated.
+- Decisions: never use `pip install -e` (Vietnamese path breaks Python 3.12 `.pth`); do not tune train data on held-out test; preserve manual-edit CAS guard.
+- Next: dry-run Phase 4 notebook with pilot JSONL (`EXPORT_GGUF=False` first if desired), finish Kaggle datagen review/merge to 720+70, run full Phase 4 + GGUF export, then Phase 5 eval & McNemar stats.
