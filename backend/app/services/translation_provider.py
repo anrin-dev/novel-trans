@@ -118,6 +118,8 @@ class OllamaTranslationProvider:
         *,
         temperature: float | None = None,
         format: str | dict | None = None,
+        num_predict: int | None = None,
+        num_ctx: int | None = None,
     ) -> str:
         request = self._request(
             system_prompt,
@@ -125,6 +127,8 @@ class OllamaTranslationProvider:
             stream=False,
             temperature=temperature,
             format=format,
+            num_predict=num_predict,
+            num_ctx=num_ctx,
         )
         try:
             with urllib.request.urlopen(
@@ -179,13 +183,17 @@ class OllamaTranslationProvider:
         stream: bool,
         temperature: float | None = None,
         format: str | dict | None = None,
+        num_predict: int | None = None,
+        num_ctx: int | None = None,
     ) -> urllib.request.Request:
         if temperature is not None and not 0 <= temperature <= 2:
             raise ValueError("temperature must be between 0 and 2")
-        options = {
+        options: dict[str, int | float] = {
             "temperature": self.config.temperature if temperature is None else temperature,
-            "num_ctx": self.config.context_tokens,
+            "num_ctx": self.config.context_tokens if num_ctx is None else num_ctx,
         }
+        if num_predict is not None:
+            options["num_predict"] = num_predict
         body = {
             "model": self.config.model,
             "messages": [

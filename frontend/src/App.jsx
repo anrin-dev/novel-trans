@@ -1,142 +1,67 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Icon } from "./components/Icons";
+import { LandingView } from "./components/LandingView";
+import { LibraryView } from "./components/LibraryView";
+import { NewProjectView } from "./components/NewProjectView";
+import { EditorView } from "./components/EditorView";
+import { ContextVaultView } from "./components/ContextVaultView";
+import { ReaderView } from "./components/ReaderView";
+import { SettingsView } from "./components/SettingsView";
+import { LoginView } from "./components/LoginView";
+import { VersionHistoryDrawer } from "./components/VersionHistoryDrawer";
+import {
+  CONTEXT_LIMIT,
+  EXTRACTION_FIELDS,
+  bookProgress,
+  bookTranslationStatus,
+  parseStructuredContext,
+  parseTermLine,
+  pushCharacter,
+  pushPronoun,
+  pushTerm,
+  readMetrics,
+  serializeStructuredContext,
+  upsertPronounInNotes,
+  userInitials,
+} from "./utils/contextParser";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
-const CONTEXT_LIMIT = 20_000;
+const PREFS_KEY = "noveltrans_prefs_v1";
 
-const CONTEXT_FIELDS = [
-  {
-    key: "characters",
-    label: "Characters",
-    title: "Nhân vật",
-    placeholder: 'VD: Kael (nam, "hắn"); Lyra (nữ, "nàng")…',
-  },
-  {
-    key: "relationships",
-    label: "Relationships",
-    title: "Quan hệ",
-    placeholder: "VD: Kael là sư phụ của Lyra…",
-  },
-  {
-    key: "gender",
-    label: "Gender",
-    title: "Thông tin giới tính",
-    placeholder: "VD: Nhân vật ẩn danh dùng ngôi trung tính…",
-  },
-  {
-    key: "address",
-    label: "Pronouns",
-    title: "Đại từ & cách xưng hô",
-    placeholder: "VD: Kael>Lyra = ta/ngươi; Lyra>Kael = thần/bệ hạ…",
-  },
-  {
-    key: "terminology",
-    label: "Terminology",
-    title: "Thuật ngữ",
-    placeholder: "VD: Warden = Giám Ngục; watchtower = vọng lâu…",
-  },
-  {
-    key: "other",
-    label: "Other",
-    title: "Chỉ dẫn khác",
-    placeholder: "VD: Giữ giọng văn cổ điển, không bỏ sót đại từ…",
-  },
-];
+const DEFAULT_PREFS = {
+  displayName: "Dịch giả",
+  defaultGenre: "classic_fantasy",
+  readerFont: "Literata",
+  readerFontSize: 18,
+  readerTheme: "light",
+  autoSave: true,
+};
 
-const EXTRACTION_FIELDS = [
-  { key: "characters", label: "Nhân vật" },
-  { key: "relationships", label: "Quan hệ" },
-  { key: "pronouns", label: "Đại từ & xưng hô" },
-  { key: "glossary", label: "Thuật ngữ" },
-];
+const VALID_VIEWS = new Set([
+  "landing",
+  "library",
+  "new",
+  "editor",
+  "context",
+  "reader",
+  "settings",
+]);
 
-const BOOK_GENRES = [
-  { value: "classic_fantasy", label: "Kỳ ảo cổ điển" },
-  { value: "modern_scifi", label: "Khoa huyễn hiện đại" },
-  { value: "general", label: "Chung" },
-  { value: "xianxia", label: "Tiên hiệp" },
-  { value: "fantasy_scifi", label: "Fantasy / Sci-fi" },
-  { value: "modern", label: "Hiện đại" },
-];
-
-function Icon({ name }) {
-  const paths = {
-    sidebarOpen: (
-      <>
-        <rect x="3" y="4" width="18" height="16" rx="2" />
-        <line x1="9" y1="4" x2="9" y2="20" />
-      </>
-    ),
-    sidebarClose: (
-      <>
-        <rect x="3" y="4" width="18" height="16" rx="2" />
-        <line x1="9" y1="4" x2="9" y2="20" />
-        <polyline points="15 10 13 12 15 14" />
-      </>
-    ),
-    contextPanel: (
-      <>
-        <rect x="3" y="4" width="18" height="16" rx="2" />
-        <line x1="15" y1="4" x2="15" y2="20" />
-      </>
-    ),
-    book: (
-      <>
-        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-      </>
-    ),
-    download: (
-      <>
-        <path d="M12 3v12" />
-        <polyline points="7 11 12 16 17 11" />
-        <path d="M4 20h16" />
-      </>
-    ),
-    plus: (
-      <>
-        <line x1="12" y1="5" x2="12" y2="19" />
-        <line x1="5" y1="12" x2="19" y2="12" />
-      </>
-    ),
-    arrowLeft: (
-      <>
-        <line x1="19" y1="12" x2="5" y2="12" />
-        <polyline points="12 19 5 12 12 5" />
-      </>
-    ),
-    arrowRight: (
-      <>
-        <line x1="5" y1="12" x2="19" y2="12" />
-        <polyline points="12 5 19 12 12 19" />
-      </>
-    ),
-    close: (
-      <>
-        <line x1="18" y1="6" x2="6" y2="18" />
-        <line x1="6" y1="6" x2="18" y2="18" />
-      </>
-    ),
-  };
-  return (
-    <svg
-      aria-hidden="true"
-      className="ui-icon"
-      fill="none"
-      height="15"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth="1.75"
-      viewBox="0 0 24 24"
-      width="15"
-    >
-      {paths[name]}
-    </svg>
-  );
+function readInitialView() {
+  const raw = window.location.hash.replace(/^#\/?/, "").split("?")[0].trim();
+  if (raw && VALID_VIEWS.has(raw)) return raw;
+  return "library";
 }
 
-const emptyContext = () =>
-  Object.fromEntries(CONTEXT_FIELDS.map(({ key }) => [key, ""]));
+function loadPreferences() {
+  try {
+    const raw = window.localStorage.getItem(PREFS_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
 
 function exportUrl(bookId, fileFormat, chapterId) {
   const query = new URLSearchParams({ format: fileFormat });
@@ -146,857 +71,1544 @@ function exportUrl(bookId, fileFormat, chapterId) {
   return `${API_BASE}/books/${bookId}/export?${query.toString()}`;
 }
 
+let unauthorizedHandler = null;
+
+function setUnauthorizedHandler(fn) {
+  unauthorizedHandler = fn;
+}
+
 async function api(path, options = {}) {
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
       ...options.headers,
     },
   });
+  if (response.status === 204) return null;
   const body = await response.json().catch(() => null);
+  if (response.status === 401 && unauthorizedHandler && !path.startsWith("/auth/")) {
+    unauthorizedHandler();
+  }
   if (!response.ok) {
-    throw new Error(body?.detail ?? `Request failed (${response.status})`);
+    const err = new Error(body?.detail ?? `Yêu cầu thất bại (${response.status})`);
+    err.status = response.status;
+    throw err;
   }
   return body;
 }
 
-function formatContextNotes(values) {
-  return CONTEXT_FIELDS
-    .filter(({ key }) => values[key]?.trim())
-    .map(({ key, label }) => `${label}:\n${values[key].trim()}`)
-    .join("\n\n");
-}
-
-function formatExtractedContext(values, selectedItems) {
-  return EXTRACTION_FIELDS
-    .map(({ key, label }) => {
-      const entries = Array.isArray(values?.[key])
-        ? values[key].filter((entry, index) => selectedItems?.[key]?.[index] && entry.trim())
-          .map((entry) => entry.trim())
-        : [];
-      return entries.length ? `${label}:\n${entries.join("\n")}` : "";
-    })
-    .filter(Boolean)
-    .join("\n\n");
-}
-
-function readMetrics(chapter) {
-  if (!chapter) return null;
-  const metrics = {
-    prompt_eval_count: chapter.prompt_eval_count,
-    prompt_eval_duration: chapter.prompt_eval_duration,
-    eval_count: chapter.eval_count,
-    eval_duration: chapter.eval_duration,
-    total_duration: chapter.total_duration,
-  };
-  if (!Object.values(metrics).some(Number.isFinite)) return null;
-  if (Number.isFinite(metrics.eval_count) && Number.isFinite(metrics.eval_duration) && metrics.eval_duration > 0) {
-    metrics.tokens_per_second = metrics.eval_count * 1_000_000_000 / metrics.eval_duration;
+function dedupeStrings(items) {
+  const seen = new Set();
+  const out = [];
+  for (const item of items) {
+    const clean = String(item ?? "").trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
   }
-  return metrics;
-}
-
-function formatDuration(nanoseconds) {
-  if (!Number.isFinite(nanoseconds) || nanoseconds < 0) return null;
-  return `${(nanoseconds / 1_000_000_000).toFixed(1)} giây`;
-}
-
-function formatUpdatedAt(timestamp) {
-  if (!timestamp) return "Chưa cập nhật";
-  const date = new Date(`${timestamp.replace(" ", "T")}Z`);
-  if (Number.isNaN(date.getTime())) return timestamp;
-  return new Intl.DateTimeFormat("vi-VN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
-}
-
-function bookTranslationStatus(chapterList) {
-  if (!chapterList.length) return "empty";
-  const completed = chapterList.filter(
-    (chapter) => chapter.translation_status === "completed",
-  ).length;
-  if (completed === chapterList.length) return "completed";
-  return completed ? "in_progress" : "untranslated";
-}
-
-function CharacterCounter({ value, label }) {
-  const overLimit = value.length > CONTEXT_LIMIT;
-  const nearLimit = !overLimit && value.length >= CONTEXT_LIMIT * 0.9;
-  return (
-    <div className={`character-counter ${overLimit ? "over-limit" : nearLimit ? "near-limit" : ""}`}>
-      <span>{label}</span>
-      <span aria-live="polite">
-        {value.length.toLocaleString("vi-VN")} / {CONTEXT_LIMIT.toLocaleString("vi-VN")}
-        {nearLimit && <span className="counter-warning"> · Gần giới hạn</span>}
-      </span>
-    </div>
-  );
-}
-
-function ContextFields({ value, onChange, disabled = false, prefix }) {
-  return (
-    <div className="context-fields">
-      {CONTEXT_FIELDS.map(({ key, title, placeholder }) => {
-        const id = `${prefix}-${key}`;
-        return (
-          <label className="field-block" htmlFor={id} key={key}>
-            <span>{title}</span>
-            <textarea
-              disabled={disabled}
-              id={id}
-              name={id}
-              onChange={(event) => onChange(key, event.target.value)}
-              placeholder={placeholder ?? "Thêm ghi chú nếu cần…"}
-              rows={3}
-              value={value[key]}
-            />
-          </label>
-        );
-      })}
-    </div>
-  );
+  return out;
 }
 
 function App() {
+  const [view, setViewState] = useState(readInitialView);
+  const [preferences, setPreferences] = useState(loadPreferences);
   const [books, setBooks] = useState([]);
   const [selectedBookId, setSelectedBookId] = useState("");
   const [chapters, setChapters] = useState([]);
   const [selectedChapterId, setSelectedChapterId] = useState("");
-  const [bookTitle, setBookTitle] = useState("");
-  const [chapterTitle, setChapterTitle] = useState("");
-  const [sourceText, setSourceText] = useState("");
-  const [newBookGenre, setNewBookGenre] = useState("classic_fantasy");
-  const [chapterInsertPosition, setChapterInsertPosition] = useState("end");
-  const [newContext, setNewContext] = useState(emptyContext);
-  const [bookContextFields, setBookContextFields] = useState(emptyContext);
-  const [savedBookContextNotes, setSavedBookContextNotes] = useState("");
-  const [contextFields, setContextFields] = useState(emptyContext);
-  const [savedBookContextEdit, setSavedBookContextEdit] = useState(null);
-  const [savedChapterContextEdit, setSavedChapterContextEdit] = useState(null);
-  const [contextExtraction, setContextExtraction] = useState(null);
-  const [selectedExtractionItems, setSelectedExtractionItems] = useState({});
-  const [loadingBooks, setLoadingBooks] = useState(false);
-  const [loadingChapters, setLoadingChapters] = useState(false);
-  const [loadingBookContext, setLoadingBookContext] = useState(false);
-  const [runtimeModel, setRuntimeModel] = useState(
-    "noveltrans-ft:q4_k_m",
-  );
+  const [newProjectTargetBookId, setNewProjectTargetBookId] = useState("");
+  const [readerReturnView, setReaderReturnView] = useState("editor");
+
+  // Local auth state
+  const [authState, setAuthState] = useState({
+    loading: true,
+    hasAccount: false,
+    authenticated: false,
+    user: null,
+  });
+
+  // Consistency audit state
+  const [libraryConsistency, setLibraryConsistency] = useState(null);
+  const [bookConsistency, setBookConsistency] = useState(null);
+
+  // Auto-save & conflict state
+  const [autoSaving, setAutoSaving] = useState(false);
+  const [lastAutoSavedAt, setLastAutoSavedAt] = useState(null);
+  const [versionConflict, setVersionConflict] = useState(null);
+
+  // Version history drawer state
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [versionsList, setVersionsList] = useState([]);
+  const [loadingVersions, setLoadingVersions] = useState(false);
+  const [selectedVersion, setSelectedVersion] = useState(null);
+  const [loadingVersionDetail, setLoadingVersionDetail] = useState(false);
+  const [restoringVersion, setRestoringVersion] = useState(false);
+
+  // Runtime & feedback
+  const [runtimeModel, setRuntimeModel] = useState("noveltrans-ft-v2:q4_k_m");
   const [runtimeProvider, setRuntimeProvider] = useState("ollama");
-  const [savingContext, setSavingContext] = useState(false);
-  const [savingBookContext, setSavingBookContext] = useState(false);
-  const [savingTranslation, setSavingTranslation] = useState(false);
-  const [extractingContext, setExtractingContext] = useState(false);
-  const [translationDraft, setTranslationDraft] = useState("");
-  const [translationNotice, setTranslationNotice] = useState("");
+  const [healthStatus, setHealthStatus] = useState("checking");
+  const [loadingBooks, setLoadingBooks] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [deletingChapter, setDeletingChapter] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [contextOpen, setContextOpen] = useState(true);
-  const [contextTab, setContextTab] = useState("book");
+  const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
+
+  // Book context / glossary state
+  const [savedBookContextNotes, setSavedBookContextNotes] = useState("");
+  const [extraNotesDraft, setExtraNotesDraft] = useState("");
+  const [savingGlossary, setSavingGlossary] = useState(false);
+
+  // Chapter context & AI extraction
+  const [chapterContextDraft, setChapterContextDraft] = useState("");
+  const [savingChapterContext, setSavingChapterContext] = useState(false);
+  const [extractingContext, setExtractingContext] = useState(false);
+  const [scanProgress, setScanProgress] = useState("");
+  const [contextExtraction, setContextExtraction] = useState(null);
+  const [extractionMeta, setExtractionMeta] = useState(null);
+  const [extractionScopeChapterId, setExtractionScopeChapterId] = useState("");
+  const [extractionApplyScope, setExtractionApplyScope] = useState("book");
+  const [extractionDuplicates, setExtractionDuplicates] = useState({});
+  const [selectedExtractionItems, setSelectedExtractionItems] = useState({});
+
+  // Translation & editor state
   const [translating, setTranslating] = useState(false);
   const [liveTranslation, setLiveTranslation] = useState("");
   const [streamStatus, setStreamStatus] = useState("");
   const [performance, setPerformance] = useState(null);
-  const [contextNotice, setContextNotice] = useState("");
-  const [bookContextNotice, setBookContextNotice] = useState("");
-  const [error, setError] = useState("");
+  const [translationDraft, setTranslationDraft] = useState("");
+  const [savingTranslation, setSavingTranslation] = useState(false);
+  const [glossaryChangedSinceTranslate, setGlossaryChangedSinceTranslate] =
+    useState(false);
+
   const controllerRef = useRef(null);
-  const chapterCreationRef = useRef(null);
+  const scanAbortRef = useRef(null);
   const chapterLoadRef = useRef(0);
-  const bookContextSaveRef = useRef(0);
-  const chapterContextSaveRef = useRef(0);
-  const translationSaveRef = useRef(0);
+  const autoSaveTimerRef = useRef(null);
+  const historyOpenRef = useRef(false);
   const selectedBookIdRef = useRef(selectedBookId);
   const selectedChapterIdRef = useRef(selectedChapterId);
   selectedBookIdRef.current = selectedBookId;
   selectedChapterIdRef.current = selectedChapterId;
+  historyOpenRef.current = historyOpen;
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setAuthState((prev) => ({
+        ...prev,
+        loading: false,
+        hasAccount: true,
+        authenticated: false,
+        user: null,
+      }));
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  const setView = useCallback((nextView) => {
+    setViewState(nextView);
+    const targetHash = `#/${nextView}`;
+    if (window.location.hash !== targetHash) {
+      window.history.replaceState(null, "", targetHash);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onHash = () => {
+      const next = readInitialView();
+      setViewState(next);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  const updatePreferences = useCallback((patch) => {
+    setPreferences((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        window.localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
 
   const selectedBook = useMemo(
-    () => books.find((book) => String(book.id) === selectedBookId),
+    () => books.find((b) => String(b.id) === selectedBookId) ?? null,
     [books, selectedBookId],
   );
+
   const selectedChapter = useMemo(
-    () => chapters.find((chapter) => String(chapter.id) === selectedChapterId),
+    () => chapters.find((c) => String(c.id) === selectedChapterId) ?? null,
     [chapters, selectedChapterId],
   );
+
   const selectedChapterIndex = chapters.findIndex(
-    (chapter) => String(chapter.id) === selectedChapterId,
+    (c) => String(c.id) === selectedChapterId,
   );
-  const bookContextNotesDraft = formatContextNotes(bookContextFields);
-  const chapterContextNotesDraft = formatContextNotes(contextFields);
-  const newChapterNotesDraft = formatContextNotes(newContext);
-  const bookContextNotesToSave = [
-    savedBookContextNotes.trim(),
-    bookContextNotesDraft.trim(),
-  ].filter(Boolean).join("\n\n");
-  const chapterContextNotesToSave = [
-    selectedChapter?.context_notes?.trim(),
-    chapterContextNotesDraft.trim(),
-  ].filter(Boolean).join("\n\n");
-  const insertionNumber = chapterInsertPosition === "before"
-    ? selectedChapter?.chapter_number ?? 1
-    : chapterInsertPosition === "after"
-      ? (selectedChapter?.chapter_number ?? chapters.length) + 1
-      : chapters.length + 1;
+
+  const parsedGlossary = useMemo(
+    () => parseStructuredContext(savedBookContextNotes),
+    [savedBookContextNotes],
+  );
+
   const translationDirty =
     translationDraft !== (selectedChapter?.translated_text ?? "");
-  const hasSavedTranslation = selectedChapter?.translated_text != null;
-  const canEditTranslation =
-    !translating && !liveTranslation && hasSavedTranslation;
-  const exportableChapters = chapters.filter(
-    (chapter) =>
-      chapter.translation_status === "completed" &&
-      chapter.translated_text != null,
-  );
-  const canExportCurrent =
-    selectedChapter?.translation_status === "completed" &&
-    hasSavedTranslation &&
-    !translationDirty;
-  const canExportBook = exportableChapters.length > 0 && !translationDirty;
-  const hasSelectedExtractionItems = contextExtraction
-    ? EXTRACTION_FIELDS.some(({ key }) =>
-        (contextExtraction[key] ?? []).some(
-          (entry, index) => selectedExtractionItems[key]?.[index] && entry.trim(),
-        ),
-      )
-    : false;
-  const effectiveContextPreview = [
-    bookContextNotesToSave.trim() &&
-      `[Book-level context — applies across the book]\n${bookContextNotesToSave.trim()}`,
-    chapterContextNotesToSave.trim() &&
-      `[Chapter-level context — overrides or specializes book-level context]\n${chapterContextNotesToSave.trim()}`,
-  ].filter(Boolean).join("\n\n");
 
-  function updateBookSummary(bookId, chapterList, updatedAt) {
-    setBooks((current) =>
-      current.map((book) =>
-        book.id === bookId
-          ? {
-              ...book,
-              chapter_count: chapterList.length,
-              last_updated_at: updatedAt ?? book.last_updated_at,
-              translation_status: bookTranslationStatus(chapterList),
-            }
-          : book,
-      ),
+  function showToast(msg) {
+    setToast(msg);
+    window.clearTimeout(window.__ntToastTimer);
+    window.__ntToastTimer = window.setTimeout(() => setToast(""), 3200);
+  }
+
+  function confirmLeaveDirty() {
+    return (
+      !translationDirty ||
+      window.confirm("Bản dịch có chỉnh sửa chưa lưu. Bỏ thay đổi và rời đi?")
     );
   }
 
-  const loadBooks = useCallback(async () => {
+  const loadLibraryConsistency = useCallback(async () => {
+    try {
+      const data = await api("/library/consistency");
+      setLibraryConsistency(data);
+    } catch {
+      // Ignore if unauthenticated or offline
+    }
+  }, []);
+
+  const loadBookConsistency = useCallback(async (bookId) => {
+    if (!bookId) {
+      setBookConsistency(null);
+      return;
+    }
+    try {
+      const data = await api(`/books/${bookId}/consistency`);
+      if (selectedBookIdRef.current === String(bookId)) {
+        setBookConsistency(data);
+      }
+    } catch {
+      // Non-blocking audit call
+    }
+  }, []);
+
+  const checkHealthAndBooks = useCallback(async () => {
     setLoadingBooks(true);
     try {
-      const result = await api("/books");
       const runtime = await api("/health");
-      setBooks(result);
+      setHealthStatus(runtime.status === "ok" ? "ok" : "error");
       if (runtime.model) setRuntimeModel(runtime.model);
       if (runtime.provider) setRuntimeProvider(runtime.provider);
-      setError("");
-      if (result.length && !selectedBookIdRef.current) {
-        setSelectedBookId(String(result[0].id));
+
+      const auth = await api("/auth/status");
+      const nextAuth = {
+        loading: false,
+        hasAccount: Boolean(auth.has_account),
+        authenticated: Boolean(auth.authenticated),
+        user: auth.user ?? null,
+      };
+      setAuthState(nextAuth);
+
+      if (nextAuth.hasAccount && !nextAuth.authenticated) {
+        setBooks([]);
+        setLibraryConsistency(null);
+        setError("");
+        return;
       }
-    } catch (requestError) {
-      setError(requestError.message);
+
+      const [bookList, consistency] = await Promise.all([
+        api("/books"),
+        api("/library/consistency").catch(() => null),
+      ]);
+      setBooks(bookList);
+      setLibraryConsistency(consistency);
+      setError("");
+      setSelectedBookId((curr) => {
+        if (curr && bookList.some((b) => String(b.id) === curr)) return curr;
+        return bookList[0] ? String(bookList[0].id) : "";
+      });
+    } catch (err) {
+      setHealthStatus("error");
+      setAuthState((prev) => ({ ...prev, loading: false }));
+      setError(err.message);
     } finally {
       setLoadingBooks(false);
     }
   }, []);
 
-  const loadChapters = useCallback(async (bookId) => {
+  const loadChapters = useCallback(async (bookId, preferredChapterId = null) => {
     const requestId = ++chapterLoadRef.current;
     if (!bookId) {
       setChapters([]);
       setSelectedChapterId("");
-      setLoadingChapters(false);
-      return;
+      return null;
     }
-    const previousChapterId = selectedChapterIdRef.current;
-    setLoadingChapters(true);
     try {
       const result = await api(`/books/${bookId}/chapters`);
       if (
         requestId !== chapterLoadRef.current ||
-        selectedBookIdRef.current !== bookId
-      ) return;
+        selectedBookIdRef.current !== String(bookId)
+      ) {
+        return null;
+      }
       setChapters(result);
-      const preservedChapter = result.find(
-        (chapter) => String(chapter.id) === previousChapterId,
-      );
-      setSelectedChapterId(
-        String(preservedChapter?.id ?? result[0]?.id ?? ""),
-      );
+      setSelectedChapterId((curr) => {
+        if (
+          preferredChapterId &&
+          result.some((c) => String(c.id) === String(preferredChapterId))
+        ) {
+          return String(preferredChapterId);
+        }
+        if (curr && result.some((c) => String(c.id) === curr)) return curr;
+        return result[0] ? String(result[0].id) : "";
+      });
       return result;
-    } catch (requestError) {
+    } catch (err) {
       if (
         requestId === chapterLoadRef.current &&
-        selectedBookIdRef.current === bookId
+        selectedBookIdRef.current === String(bookId)
       ) {
-        setError(requestError.message);
+        setError(err.message);
       }
       return null;
-    } finally {
-      if (requestId === chapterLoadRef.current) setLoadingChapters(false);
     }
   }, []);
 
   useEffect(() => {
-    loadBooks();
-  }, [loadBooks]);
+    checkHealthAndBooks();
+  }, [checkHealthAndBooks]);
 
   useEffect(() => {
-    setChapters([]);
-    setSelectedChapterId("");
+    if (!selectedBookId || (authState.hasAccount && !authState.authenticated)) {
+      setChapters([]);
+      setSelectedChapterId("");
+      setSavedBookContextNotes("");
+      setExtraNotesDraft("");
+      setBookConsistency(null);
+      return;
+    }
     loadChapters(selectedBookId);
-  }, [loadChapters, selectedBookId]);
+    loadBookConsistency(selectedBookId);
+    let active = true;
+    api(`/books/${selectedBookId}/context`)
+      .then((ctx) => {
+        if (active && selectedBookIdRef.current === selectedBookId) {
+          const notes = ctx.context_notes ?? "";
+          setSavedBookContextNotes(notes);
+          setExtraNotesDraft(parseStructuredContext(notes).extra.join("\n"));
+        }
+      })
+      .catch((err) => {
+        if (active && err.status !== 401) setError(err.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    loadChapters,
+    loadBookConsistency,
+    selectedBookId,
+    authState.hasAccount,
+    authState.authenticated,
+  ]);
 
   useEffect(() => {
-    const activeController = controllerRef.current;
-    activeController?.abort();
-    if (controllerRef.current === activeController) controllerRef.current = null;
+    if (view === "library" && (!authState.hasAccount || authState.authenticated)) {
+      loadLibraryConsistency();
+    }
+  }, [view, authState.hasAccount, authState.authenticated, loadLibraryConsistency]);
+
+  useEffect(() => {
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    window.clearTimeout(autoSaveTimerRef.current);
     setTranslating(false);
     setLiveTranslation("");
     setStreamStatus("");
     setPerformance(readMetrics(selectedChapter));
-    setContextNotice("");
-    setTranslationDraft("");
-    setTranslationNotice("");
-    setSavingTranslation(false);
-    setError("");
-    setContextTab("book");
-    setContextExtraction(null);
-    setSelectedExtractionItems({});
-    setExtractingContext(false);
-    chapterContextSaveRef.current += 1;
-    translationSaveRef.current += 1;
-    setSavingContext(false);
-  }, [selectedBookId, selectedChapterId]);
-
-  useEffect(() => {
-    bookContextSaveRef.current += 1;
-    setSavingBookContext(false);
-  }, [selectedBookId]);
-
-  useEffect(() => {
-    setContextFields(emptyContext());
-    setBookContextFields(emptyContext());
-    setSavedChapterContextEdit(null);
+    setTranslationDraft(selectedChapter?.translated_text ?? "");
+    setChapterContextDraft(selectedChapter?.context_notes ?? "");
+    setGlossaryChangedSinceTranslate(false);
+    setAutoSaving(false);
+    setLastAutoSavedAt(null);
+    setVersionConflict(null);
+    setHistoryOpen(false);
+    setVersionsList([]);
+    setSelectedVersion(null);
   }, [selectedChapter?.id]);
 
   useEffect(() => {
-    setTranslationDraft(selectedChapter?.translated_text ?? "");
-  }, [selectedChapter?.id, selectedChapter?.translated_text]);
-
-  useEffect(() => {
-    let active = true;
-    if (!selectedBookId) {
-      setBookContextFields(emptyContext());
-      setSavedBookContextEdit(null);
-      setSavedBookContextNotes("");
-      setBookContextNotice("");
-      setLoadingBookContext(false);
-      return () => { active = false; };
-    }
-
-    setBookContextFields(emptyContext());
-    setSavedBookContextEdit(null);
-    setSavedBookContextNotes("");
-    setBookContextNotice("");
-    setLoadingBookContext(true);
-    api(`/books/${selectedBookId}/context`)
-      .then((context) => {
-        if (active && selectedBookIdRef.current === selectedBookId) {
-          setSavedBookContextNotes(context.context_notes ?? "");
-        }
-      })
-      .catch((requestError) => {
-        if (active && selectedBookIdRef.current === selectedBookId) {
-          setError(requestError.message);
-        }
-      })
-      .finally(() => {
-        if (active && selectedBookIdRef.current === selectedBookId) {
-          setLoadingBookContext(false);
-        }
-      });
-
-    return () => { active = false; };
-  }, [selectedBookId]);
-
-  useEffect(() => () => controllerRef.current?.abort(), []);
-
-  useEffect(() => {
     if (!translationDirty) return undefined;
-    const handleBeforeUnload = (event) => {
-      event.preventDefault();
-      event.returnValue = "";
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = "";
     };
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [translationDirty]);
 
-  async function submitBook(event) {
-    event.preventDefault();
-    const title = bookTitle.trim();
-    if (!title) return;
-    if (translationDirty && !confirmDiscardTranslationEdit()) return;
-    setCreating(true);
-    setError("");
-    try {
-      const created = await api("/books", {
-        method: "POST",
-        body: JSON.stringify({ title, genre: newBookGenre }),
-      });
-      setBooks((current) => [created, ...current]);
-      setSelectedBookId(String(created.id));
-      setBookTitle("");
-      setNewBookGenre("classic_fantasy");
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setCreating(false);
-    }
+  function syncBookSummaryFromChapters(bookId, chapterList, latestUpdatedAt) {
+    const completedCount = chapterList.filter(
+      (c) => c.translation_status === "completed",
+    ).length;
+    setBooks((prev) =>
+      prev.map((b) =>
+        String(b.id) === String(bookId)
+          ? {
+              ...b,
+              chapter_count: chapterList.length,
+              completed_chapter_count: completedCount,
+              last_updated_at: latestUpdatedAt ?? b.last_updated_at,
+              translation_status: bookTranslationStatus(chapterList),
+            }
+          : b,
+      ),
+    );
   }
 
-  async function submitChapter(event) {
-    event.preventDefault();
-    if (!selectedBookId) return;
-    if (translationDirty && !confirmDiscardTranslationEdit()) return;
-    if (newChapterNotesDraft.length > CONTEXT_LIMIT) {
-      setError(`Ghi chú chương vượt giới hạn ${CONTEXT_LIMIT.toLocaleString("vi-VN")} ký tự.`);
+  function navigateTo(nextView) {
+    if (!confirmLeaveDirty()) return;
+    if (nextView === "new") setNewProjectTargetBookId("");
+    setView(nextView);
+  }
+
+  function openProjectInEditor(bookId) {
+    if (!confirmLeaveDirty()) return;
+    const strId = String(bookId);
+    if (strId !== selectedBookId) {
+      setSelectedBookId(strId);
+      setSelectedChapterId("");
+    }
+    setView("editor");
+  }
+
+  function openProjectInContext(bookId) {
+    if (!confirmLeaveDirty()) return;
+    const strId = String(bookId);
+    if (strId !== selectedBookId) {
+      setSelectedBookId(strId);
+      setSelectedChapterId("");
+    }
+    setView("context");
+  }
+
+  function openProjectInReader(bookId, returnTo = "library") {
+    if (!confirmLeaveDirty()) return;
+    const strId = String(bookId);
+    if (strId && strId !== selectedBookId) {
+      setSelectedBookId(strId);
+      setSelectedChapterId("");
+    }
+    setReaderReturnView(returnTo);
+    setView("reader");
+  }
+
+  function openAddChapterForBook(bookId) {
+    if (!confirmLeaveDirty()) return;
+    setNewProjectTargetBookId(String(bookId));
+    setView("new");
+  }
+
+  async function handleDeleteBook(bookObj) {
+    if (!bookObj || translating) return;
+    if (
+      !window.confirm(
+        `Xóa toàn bộ dự án “${bookObj.title}” cùng tất cả các chương? Không thể hoàn tác.`,
+      )
+    ) {
       return;
     }
-    const bookId = selectedBookId;
+    setError("");
+    try {
+      await api(`/books/${bookObj.id}`, { method: "DELETE" });
+      const remaining = books.filter((b) => b.id !== bookObj.id);
+      setBooks(remaining);
+      if (String(bookObj.id) === selectedBookId) {
+        setSelectedBookId(remaining[0] ? String(remaining[0].id) : "");
+        setSelectedChapterId("");
+      }
+      showToast(`Đã xóa dự án “${bookObj.title}”.`);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleSubmitNewProject({
+    mode,
+    existingBookId,
+    bookTitle,
+    author = "",
+    coverDataUrl = "",
+    genre,
+    chaptersToCreate,
+    scanBeforeTranslate,
+  }) {
     setCreating(true);
     setError("");
     try {
-      const created = await api(`/books/${bookId}/chapters`, {
-        method: "POST",
-        body: JSON.stringify({
-          chapter_number: insertionNumber,
-          insert_at: chapterInsertPosition === "end" ? null : insertionNumber,
-          title: chapterTitle.trim(),
-          source_text: sourceText,
-          context_notes: newChapterNotesDraft,
-        }),
-      });
-      if (selectedBookIdRef.current !== bookId) return;
-      const refreshedChapters = await loadChapters(bookId);
-      if (!refreshedChapters) return;
-      setBooks((current) =>
-        current.map((book) =>
-          book.id === bookId
-            ? {
-                ...book,
-                chapter_count: refreshedChapters.length,
-                last_updated_at: created.updated_at,
-                translation_status: bookTranslationStatus(refreshedChapters),
-              }
-            : book,
-        ),
+      let targetBookId = existingBookId;
+      let startNumber = 1;
+
+      if (mode === "new") {
+        let createdBook = await api("/books", {
+          method: "POST",
+          body: JSON.stringify({ title: bookTitle, author, genre }),
+        });
+        targetBookId = String(createdBook.id);
+        if (coverDataUrl) {
+          try {
+            createdBook = await api(`/books/${targetBookId}/cover`, {
+              method: "PUT",
+              body: JSON.stringify({ data_url: coverDataUrl }),
+            });
+          } catch (coverErr) {
+            showToast(`Đã tạo truyện nhưng chưa tải được ảnh bìa: ${coverErr.message}`);
+          }
+        }
+        setBooks((prev) => [
+          { ...createdBook, completed_chapter_count: 0 },
+          ...prev,
+        ]);
+        setSelectedBookId(targetBookId);
+        selectedBookIdRef.current = targetBookId;
+      } else {
+        const existingChapters = await api(`/books/${targetBookId}/chapters`);
+        startNumber = existingChapters.length + 1;
+        setSelectedBookId(String(targetBookId));
+        selectedBookIdRef.current = String(targetBookId);
+      }
+
+      let firstCreatedChapter = null;
+      for (let i = 0; i < chaptersToCreate.length; i++) {
+        const item = chaptersToCreate[i];
+        const created = await api(`/books/${targetBookId}/chapters`, {
+          method: "POST",
+          body: JSON.stringify({
+            chapter_number: startNumber + i,
+            insert_at: null,
+            title: item.title || `Chapter ${startNumber + i}`,
+            source_text: item.source_text,
+            context_notes: "",
+          }),
+        });
+        if (!firstCreatedChapter) firstCreatedChapter = created;
+      }
+
+      const refreshed = await loadChapters(
+        targetBookId,
+        firstCreatedChapter?.id ?? null,
       );
-      setSelectedChapterId(String(created.id));
-      setChapterTitle("");
-      setSourceText("");
-      setNewContext(emptyContext());
-      setChapterInsertPosition("end");
-      if (chapterCreationRef.current) chapterCreationRef.current.open = false;
-    } catch (requestError) {
-      if (selectedBookIdRef.current === bookId) setError(requestError.message);
+      if (refreshed) {
+        syncBookSummaryFromChapters(
+          targetBookId,
+          refreshed,
+          firstCreatedChapter?.updated_at,
+        );
+      }
+
+      setNewProjectTargetBookId("");
+
+      if (scanBeforeTranslate && firstCreatedChapter) {
+        showToast("Đã tạo dự án — đang quét ngữ cảnh AI…");
+        setView("context");
+        await extractSingleChapterContext(targetBookId, firstCreatedChapter);
+      } else if (firstCreatedChapter) {
+        setView("editor");
+        showToast(
+          chaptersToCreate.length > 1
+            ? `Đã nhập ${chaptersToCreate.length} chương.`
+            : "Đã tạo và mở không gian dịch.",
+        );
+      } else {
+        setView("library");
+        showToast("Đã tạo dự án mới.");
+      }
+    } catch (err) {
+      setError(err.message);
     } finally {
       setCreating(false);
     }
   }
 
-  async function saveBookContext(event, notesOverride = null) {
-    event?.preventDefault();
+  async function persistBookGlossary(
+    nextStructured,
+    notice = "Đã lưu tủ ngữ cảnh.",
+  ) {
     if (!selectedBookId) return;
-    const bookId = selectedBookId;
-    const contextNotes = notesOverride ?? bookContextNotesToSave;
-    if (!contextNotes.trim()) return false;
-    if (contextNotes.length > CONTEXT_LIMIT) return false;
-    const requestId = ++bookContextSaveRef.current;
-
-    setSavingBookContext(true);
+    const serialized = serializeStructuredContext(nextStructured);
+    if (serialized.length > CONTEXT_LIMIT) {
+      setError(
+        `Ngữ cảnh sách vượt giới hạn ${CONTEXT_LIMIT.toLocaleString("vi-VN")} ký tự.`,
+      );
+      return;
+    }
+    setSavingGlossary(true);
     setError("");
-    setBookContextNotice("");
     try {
-      const updated = await api(`/books/${bookId}/context`, {
+      const updated = await api(`/books/${selectedBookId}/context`, {
         method: "PATCH",
-        body: JSON.stringify({ context_notes: contextNotes }),
+        body: JSON.stringify({ context_notes: serialized }),
       });
-      if (selectedBookIdRef.current === bookId) {
-        setSavedBookContextNotes(updated.context_notes ?? "");
-        setBookContextFields(emptyContext());
-        setBookContextNotice("Ngữ cảnh tác phẩm đã được lưu.");
-        return true;
-      }
-    } catch (requestError) {
-      if (selectedBookIdRef.current === bookId) setError(requestError.message);
+      setSavedBookContextNotes(updated.context_notes ?? "");
+      setExtraNotesDraft(
+        parseStructuredContext(updated.context_notes ?? "").extra.join("\n"),
+      );
+      setGlossaryChangedSinceTranslate(true);
+      loadBookConsistency(selectedBookId);
+      loadLibraryConsistency();
+      showToast(notice);
+    } catch (err) {
+      setError(err.message);
     } finally {
-      if (bookContextSaveRef.current === requestId) setSavingBookContext(false);
+      setSavingGlossary(false);
     }
   }
 
-  function changeExtractedContextItem(key, index, value) {
-    setContextExtraction((current) => ({
-      ...current,
-      [key]: current[key].map((entry, itemIndex) =>
-        itemIndex === index ? value : entry,
+  async function handleAddCharacter(newChar) {
+    const next = {
+      ...parsedGlossary,
+      characters: [
+        ...parsedGlossary.characters,
+        {
+          id: `${Date.now()}`,
+          name: newChar.name.trim(),
+          gender: newChar.gender.trim(),
+          detail: newChar.detail.trim(),
+        },
+      ],
+    };
+    await persistBookGlossary(next, "Đã thêm nhân vật.");
+  }
+
+  async function handleAddPronoun(newPronoun) {
+    const next = {
+      ...parsedGlossary,
+      pronouns: [
+        ...parsedGlossary.pronouns,
+        {
+          id: `${Date.now()}`,
+          speaker: newPronoun.speaker.trim(),
+          listener: newPronoun.listener.trim(),
+          forms: newPronoun.forms.trim(),
+        },
+      ],
+    };
+    await persistBookGlossary(next, "Đã thêm quan hệ xưng hô.");
+  }
+
+  async function handleAddTerm(newTerm) {
+    const next = {
+      ...parsedGlossary,
+      terminology: [
+        ...parsedGlossary.terminology,
+        {
+          id: `${Date.now()}`,
+          raw: newTerm.raw.trim(),
+          translated: newTerm.translated.trim(),
+          category: newTerm.category || "khac",
+        },
+      ],
+    };
+    await persistBookGlossary(next, "Đã thêm thuật ngữ.");
+  }
+
+  async function handleUpdateTermCategory(termId, category) {
+    const next = {
+      ...parsedGlossary,
+      terminology: parsedGlossary.terminology.map((t) =>
+        t.id === termId ? { ...t, category } : t,
       ),
-    }));
+    };
+    await persistBookGlossary(next, "Đã cập nhật phân loại thuật ngữ.");
   }
 
-  function toggleExtractedContextItem(key, index) {
-    setSelectedExtractionItems((current) => ({
-      ...current,
-      [key]: current[key].map((selected, itemIndex) =>
-        itemIndex === index ? !selected : selected,
+  async function handleUpdateTerm(termId, { raw, translated, category }) {
+    const cleanRaw = String(raw ?? "").trim();
+    const cleanTranslated = String(translated ?? "").trim();
+    if (!cleanRaw || !cleanTranslated) return;
+    const next = {
+      ...parsedGlossary,
+      terminology: parsedGlossary.terminology.map((t) =>
+        t.id === termId
+          ? {
+              ...t,
+              raw: cleanRaw,
+              translated: cleanTranslated,
+              category: category || t.category || "khac",
+            }
+          : t,
       ),
-    }));
+    };
+    await persistBookGlossary(next, "Đã cập nhật thuật ngữ.");
   }
 
-  function selectAllExtractedContextItems(selected) {
-    if (!contextExtraction) return;
-    setSelectedExtractionItems(Object.fromEntries(
-      EXTRACTION_FIELDS.map(({ key }) => [
-        key,
-        (contextExtraction[key] ?? []).map(() => selected),
-      ]),
-    ));
+  async function handleUpdateCharacter(charId, { name, gender, detail }) {
+    const cleanName = String(name ?? "").trim();
+    if (!cleanName) return;
+    const next = {
+      ...parsedGlossary,
+      characters: parsedGlossary.characters.map((c) =>
+        c.id === charId
+          ? {
+              ...c,
+              name: cleanName,
+              gender: String(gender ?? "").trim(),
+              detail: String(detail ?? "").replace(/^["“]|["”]$/g, "").trim(),
+            }
+          : c,
+      ),
+    };
+    await persistBookGlossary(next, "Đã cập nhật nhân vật.");
   }
 
-  function dismissContextExtraction() {
-    setContextExtraction(null);
-    setSelectedExtractionItems({});
+  async function handleUpdatePronoun(pronounId, { speaker, listener, forms }) {
+    const cleanSpeaker = String(speaker ?? "").trim();
+    const cleanListener = String(listener ?? "").trim();
+    const cleanForms = String(forms ?? "").trim();
+    if (!cleanForms) return;
+    const next = {
+      ...parsedGlossary,
+      pronouns: parsedGlossary.pronouns.map((p) =>
+        p.id === pronounId
+          ? {
+              ...p,
+              speaker: cleanSpeaker,
+              listener: cleanListener,
+              forms: cleanForms,
+            }
+          : p,
+      ),
+    };
+    await persistBookGlossary(next, "Đã cập nhật quy tắc xưng hô.");
   }
 
-  async function extractChapterContext() {
-    if (!selectedBookId || !selectedChapter || extractingContext || translating) return;
-    const bookId = selectedBookId;
-    const chapterId = selectedChapter.id;
+  async function handleUpsertBookPronoun(speaker, listener, forms) {
+    const spKey = speaker.trim().toLowerCase();
+    const liKey = listener.trim().toLowerCase();
+    let found = false;
+    const nextPronouns = parsedGlossary.pronouns.map((p) => {
+      if (
+        p.speaker.trim().toLowerCase() === spKey &&
+        p.listener.trim().toLowerCase() === liKey
+      ) {
+        found = true;
+        return { ...p, forms: forms.trim() };
+      }
+      return p;
+    });
+    if (!found) {
+      nextPronouns.push({
+        id: `${Date.now()}`,
+        speaker: speaker.trim(),
+        listener: listener.trim(),
+        forms: forms.trim(),
+      });
+    }
+    await persistBookGlossary(
+      { ...parsedGlossary, pronouns: nextPronouns },
+      found ? "Đã cập nhật xưng hô toàn truyện." : "Đã thêm xưng hô toàn truyện.",
+    );
+  }
+
+  async function handleUpsertChapterPronoun(chapterId, speaker, listener, forms) {
+    const ch = chapters.find((c) => String(c.id) === String(chapterId));
+    if (!ch || !selectedBookId) return;
+    const nextNotes = upsertPronounInNotes(
+      ch.context_notes ?? "",
+      speaker,
+      listener,
+      forms,
+    );
+    await handleSaveChapterContextById(ch.id, nextNotes);
+    loadBookConsistency(selectedBookId);
+  }
+
+  async function handleRemoveGlossaryRow(section, id) {
+    const next = {
+      ...parsedGlossary,
+      [section]: parsedGlossary[section].filter((item) => item.id !== id),
+    };
+    await persistBookGlossary(next, "Đã xóa mục khỏi tủ ngữ cảnh.");
+  }
+
+  async function handleSaveExtraNotes(e) {
+    if (e?.preventDefault) e.preventDefault();
+    const next = {
+      ...parsedGlossary,
+      extra: extraNotesDraft
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    };
+    await persistBookGlossary(next, "Đã lưu thay đổi tủ ngữ cảnh.");
+  }
+
+  async function handleSaveChapterNotes(e) {
+    e.preventDefault();
+    if (!selectedBookId || !selectedChapter) return;
+    setSavingChapterContext(true);
+    setError("");
+    try {
+      const updated = await api(
+        `/books/${selectedBookId}/chapters/${selectedChapter.id}/context`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ context_notes: chapterContextDraft }),
+        },
+      );
+      setChapters((prev) =>
+        prev.map((c) => (c.id === updated.id ? updated : c)),
+      );
+      setGlossaryChangedSinceTranslate(true);
+      showToast("Đã lưu ghi chú riêng cho chương.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSavingChapterContext(false);
+    }
+  }
+
+  async function handleSaveChapterContextById(chapterId, notes) {
+    if (!selectedBookId) return;
+    setError("");
+    try {
+      const updated = await api(
+        `/books/${selectedBookId}/chapters/${chapterId}/context`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ context_notes: notes }),
+        },
+      );
+      setChapters((prev) =>
+        prev.map((c) => (c.id === updated.id ? updated : c)),
+      );
+      if (String(updated.id) === selectedChapterId) {
+        setChapterContextDraft(updated.context_notes ?? "");
+      }
+      showToast(`Đã lưu ghi chú chương ${updated.chapter_number}.`);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  function computeExtractionDuplicates(result, existingGlossary) {
+    const existingTerms = new Set(
+      existingGlossary.terminology.map((t) => t.raw.trim().toLowerCase()),
+    );
+    const existingChars = new Set(
+      existingGlossary.characters.map((c) => c.name.trim().toLowerCase()),
+    );
+    const existingPronouns = new Set(
+      existingGlossary.pronouns
+        .filter((p) => p.speaker && p.listener)
+        .map(
+          (p) =>
+            `${p.speaker.trim().toLowerCase()}>${p.listener.trim().toLowerCase()}`,
+        ),
+    );
+    const dups = {};
+    const selected = {};
+    for (const { key } of EXTRACTION_FIELDS) {
+      const items = result[key] ?? [];
+      const keyDups = items.map((item) => {
+        if (key === "glossary") {
+          return existingTerms.has(parseTermLine(item).raw.trim().toLowerCase());
+        }
+        if (key === "characters") {
+          const name = item.replace(/^[-*•]\s*/, "").split("(")[0].trim().toLowerCase();
+          return existingChars.has(name);
+        }
+        if (key === "pronouns") {
+          const m = item.match(/^([^>=]+?)>([^=]+?)\s*=/);
+          if (!m) return false;
+          return existingPronouns.has(
+            `${m[1].trim().toLowerCase()}>${m[2].trim().toLowerCase()}`,
+          );
+        }
+        return false;
+      });
+      dups[key] = keyDups;
+      selected[key] = keyDups.map((isDup) => !isDup);
+    }
+    return { dups, selected };
+  }
+
+  function handleCancelScan() {
+    scanAbortRef.current?.abort();
+    scanAbortRef.current = null;
+    setExtractingContext(false);
+    setScanProgress("");
+    showToast("Đã hủy quét ngữ cảnh.");
+  }
+
+  async function extractSingleChapterContext(bookId, chapterObj) {
+    if (!bookId || !chapterObj || extractingContext) return;
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+    setExtractingContext(true);
+    setScanProgress(`Đang quét chương ${chapterObj.chapter_number}…`);
+    setError("");
+    try {
+      const result = await api(
+        `/books/${bookId}/chapters/${chapterObj.id}/extract-context`,
+        {
+          method: "POST",
+          signal: controller.signal,
+          body: JSON.stringify({ source_text: chapterObj.source_text }),
+        },
+      );
+      const { dups, selected } = computeExtractionDuplicates(
+        result,
+        parsedGlossary,
+      );
+      setContextExtraction(result);
+      setExtractionMeta({
+        extractor: result.extractor ?? null,
+        elapsedMs: result.elapsed_ms ?? null,
+      });
+      setExtractionScopeChapterId(String(chapterObj.id));
+      setExtractionApplyScope("book");
+      setExtractionDuplicates(dups);
+      setSelectedExtractionItems(selected);
+      setView("context");
+    } catch (err) {
+      if (err.name !== "AbortError") setError(err.message);
+    } finally {
+      if (scanAbortRef.current === controller) scanAbortRef.current = null;
+      setExtractingContext(false);
+      setScanProgress("");
+    }
+  }
+
+  async function handleScanFullBook() {
+    if (!selectedBookId || !chapters.length || extractingContext) return;
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
     setExtractingContext(true);
     setError("");
+    const merged = {
+      characters: [],
+      relationships: [],
+      pronouns: [],
+      glossary: [],
+    };
+    let lastExtractor = null;
+    let totalElapsedMs = 0;
     try {
-      const result = await api(`/books/${bookId}/chapters/${chapterId}/extract-context`, {
-        method: "POST",
-        body: JSON.stringify({ source_text: selectedChapter.source_text }),
+      for (let i = 0; i < chapters.length; i++) {
+        if (controller.signal.aborted) break;
+        const ch = chapters[i];
+        setScanProgress(`Đang quét ${i + 1}/${chapters.length}…`);
+        const res = await api(
+          `/books/${selectedBookId}/chapters/${ch.id}/extract-context`,
+          {
+            method: "POST",
+            signal: controller.signal,
+            body: JSON.stringify({ source_text: ch.source_text }),
+          },
+        );
+        if (res.extractor) lastExtractor = res.extractor;
+        if (Number.isFinite(res.elapsed_ms)) totalElapsedMs += res.elapsed_ms;
+        for (const { key } of EXTRACTION_FIELDS) {
+          merged[key].push(...(res[key] ?? []));
+        }
+      }
+      if (controller.signal.aborted) return;
+      const deduped = Object.fromEntries(
+        EXTRACTION_FIELDS.map(({ key }) => [key, dedupeStrings(merged[key])]),
+      );
+      const { dups, selected } = computeExtractionDuplicates(
+        deduped,
+        parsedGlossary,
+      );
+      setContextExtraction(deduped);
+      setExtractionMeta({
+        extractor: lastExtractor,
+        elapsedMs: totalElapsedMs || null,
       });
-      setContextExtraction(result);
-      setSelectedExtractionItems(Object.fromEntries(
-        EXTRACTION_FIELDS.map(({ key }) => [
-          key,
-          (result[key] ?? []).map(() => false),
-        ]),
-      ));
-      setContextOpen(true);
-    } catch (requestError) {
-      if (selectedBookIdRef.current === bookId) setError(requestError.message);
+      setExtractionScopeChapterId("");
+      setExtractionApplyScope("book");
+      setExtractionDuplicates(dups);
+      setSelectedExtractionItems(selected);
+      showToast(
+        `Đã quét xong ${chapters.length} chương${
+          totalElapsedMs ? ` (${(totalElapsedMs / 1000).toFixed(1)}s)` : ""
+        }.`,
+      );
+    } catch (err) {
+      if (err.name !== "AbortError") setError(err.message);
     } finally {
+      if (scanAbortRef.current === controller) scanAbortRef.current = null;
       setExtractingContext(false);
+      setScanProgress("");
     }
   }
 
-  async function saveExtractedContext() {
-    if (!contextExtraction || !hasSelectedExtractionItems) return;
-    const contextNotes = [
-      savedBookContextNotes.trim(),
-      bookContextNotesDraft.trim(),
-      formatExtractedContext(contextExtraction, selectedExtractionItems),
-    ].filter(Boolean).join("\n\n");
-    const saved = await saveBookContext(null, contextNotes);
-    if (saved) dismissContextExtraction();
+  function formatExtractionTermLine({ raw, translated, category }) {
+    const cleanRaw = String(raw ?? "").trim();
+    const cleanTranslated = String(translated ?? "").trim();
+    const prefix = category && category !== "khac" ? `[${category}] ` : "";
+    return cleanTranslated
+      ? `${prefix}${cleanRaw} = ${cleanTranslated}`
+      : `${prefix}${cleanRaw}`;
   }
 
-  async function saveContext(event) {
-    event.preventDefault();
+  function handleUpdateExtractionTerm(idx, patch) {
+    let nextRaw = "";
+    setContextExtraction((prev) => {
+      if (!prev?.glossary || idx < 0 || idx >= prev.glossary.length) return prev;
+      const parsed = parseTermLine(prev.glossary[idx]);
+      const updated = {
+        raw: patch.raw !== undefined ? patch.raw : parsed.raw,
+        translated:
+          patch.translated !== undefined ? patch.translated : parsed.translated,
+        category: patch.category !== undefined ? patch.category : parsed.category,
+      };
+      nextRaw = updated.raw.trim().toLowerCase();
+      const nextGlossary = prev.glossary.map((line, i) =>
+        i === idx ? formatExtractionTermLine(updated) : line,
+      );
+      return { ...prev, glossary: nextGlossary };
+    });
+    if (patch.raw !== undefined) {
+      const existingTerms = new Set(
+        parsedGlossary.terminology.map((t) => t.raw.trim().toLowerCase()),
+      );
+      setExtractionDuplicates((prev) => {
+        const list = [...(prev.glossary ?? [])];
+        if (idx < list.length) {
+          list[idx] = Boolean(nextRaw) && existingTerms.has(nextRaw);
+        }
+        return { ...prev, glossary: list };
+      });
+    }
+  }
+
+  function handleAddExtractionTerm({ raw, translated, category }) {
+    const cleanRaw = String(raw ?? "").trim();
+    if (!cleanRaw) return;
+    const formatted = formatExtractionTermLine({
+      raw: cleanRaw,
+      translated,
+      category: category || "dia_danh",
+    });
+    const isDup = parsedGlossary.terminology.some(
+      (t) => t.raw.trim().toLowerCase() === cleanRaw.toLowerCase(),
+    );
+    setContextExtraction((prev) =>
+      prev
+        ? { ...prev, glossary: [...(prev.glossary ?? []), formatted] }
+        : prev,
+    );
+    setSelectedExtractionItems((prev) => ({
+      ...prev,
+      glossary: [...(prev.glossary ?? []), true],
+    }));
+    setExtractionDuplicates((prev) => ({
+      ...prev,
+      glossary: [...(prev.glossary ?? []), isDup],
+    }));
+  }
+
+  function handleUpdateExtractionTermCategory(idx, newCategory) {
+    handleUpdateExtractionTerm(idx, { category: newCategory });
+  }
+
+  function handleSetExtractionSectionAll(key, selectAll) {
+    setSelectedExtractionItems((prev) => ({
+      ...prev,
+      [key]: (contextExtraction?.[key] ?? []).map(() => selectAll),
+    }));
+  }
+
+  async function handleApplyExtracted() {
+    if (!contextExtraction) return;
+    if (extractionApplyScope === "chapter" && extractionScopeChapterId) {
+      const ch = chapters.find(
+        (c) => String(c.id) === String(extractionScopeChapterId),
+      );
+      if (ch) {
+        const chParsed = parseStructuredContext(ch.context_notes ?? "");
+        const nextCh = {
+          characters: [...chParsed.characters],
+          pronouns: [...chParsed.pronouns],
+          terminology: [...chParsed.terminology],
+          extra: [...chParsed.extra],
+        };
+        for (const { key, targetSection } of EXTRACTION_FIELDS) {
+          (contextExtraction[key] ?? []).forEach((entry, idx) => {
+            if (!selectedExtractionItems[key]?.[idx] || !entry.trim()) return;
+            if (targetSection === "characters") pushCharacter(nextCh.characters, entry);
+            else if (targetSection === "pronouns") pushPronoun(nextCh.pronouns, entry);
+            else if (targetSection === "terminology") pushTerm(nextCh.terminology, entry);
+            else nextCh.extra.push(entry.trim());
+          });
+        }
+        await handleSaveChapterContextById(
+          ch.id,
+          serializeStructuredContext(nextCh),
+        );
+        loadBookConsistency(selectedBookId);
+        setContextExtraction(null);
+        setExtractionMeta(null);
+        setSelectedExtractionItems({});
+        setExtractionDuplicates({});
+        return;
+      }
+    }
+
+    const next = {
+      characters: [...parsedGlossary.characters],
+      pronouns: [...parsedGlossary.pronouns],
+      terminology: [...parsedGlossary.terminology],
+      extra: [...parsedGlossary.extra],
+    };
+    for (const { key, targetSection } of EXTRACTION_FIELDS) {
+      const entries = contextExtraction[key] ?? [];
+      entries.forEach((entry, idx) => {
+        if (!selectedExtractionItems[key]?.[idx] || !entry.trim()) return;
+        if (targetSection === "characters") pushCharacter(next.characters, entry);
+        else if (targetSection === "pronouns") pushPronoun(next.pronouns, entry);
+        else if (targetSection === "terminology") pushTerm(next.terminology, entry);
+        else next.extra.push(entry.trim());
+      });
+    }
+    await persistBookGlossary(next, "Đã áp dụng gợi ý AI vào tủ ngữ cảnh.");
+    setContextExtraction(null);
+    setExtractionMeta(null);
+    setSelectedExtractionItems({});
+    setExtractionDuplicates({});
+  }
+
+  async function handleDeleteChapter(chapterObj) {
+    if (!selectedBookId || !chapterObj || translating) return;
+    if (!window.confirm(`Xóa chương “${chapterObj.title}”? Không thể hoàn tác.`)) {
+      return;
+    }
+    setError("");
+    try {
+      await api(`/books/${selectedBookId}/chapters/${chapterObj.id}`, {
+        method: "DELETE",
+      });
+      const refreshed = await loadChapters(selectedBookId);
+      if (refreshed) {
+        syncBookSummaryFromChapters(selectedBookId, refreshed);
+      }
+      showToast("Đã xóa chương.");
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleUpdateBook(bookId, patch) {
+    const updated = await api(`/books/${bookId}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+    setBooks((prev) =>
+      prev.map((b) => (String(b.id) === String(bookId) ? updated : b)),
+    );
+    showToast("Đã cập nhật thông tin truyện.");
+    return updated;
+  }
+
+  async function handleUploadBookCover(bookId, dataUrl) {
+    const updated = await api(`/books/${bookId}/cover`, {
+      method: "PUT",
+      body: JSON.stringify({ data_url: dataUrl }),
+    });
+    setBooks((prev) =>
+      prev.map((b) => (String(b.id) === String(bookId) ? updated : b)),
+    );
+    showToast("Đã cập nhật ảnh bìa.");
+    return updated;
+  }
+
+  async function handleDeleteBookCover(bookId) {
+    await api(`/books/${bookId}/cover`, { method: "DELETE" });
+    setBooks((prev) =>
+      prev.map((b) =>
+        String(b.id) === String(bookId) ? { ...b, cover_url: null } : b,
+      ),
+    );
+    showToast("Đã xóa ảnh bìa.");
+  }
+
+  async function handleLogin(credentials) {
+    const res = await api("/auth/login", {
+      method: "POST",
+      body: JSON.stringify(credentials),
+    });
+    setAuthState({
+      loading: false,
+      hasAccount: true,
+      authenticated: true,
+      user: res.user,
+    });
+    await checkHealthAndBooks();
+    setView("library");
+  }
+
+  async function handleSetupAccount(payload) {
+    const res = await api("/auth/setup", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    setAuthState({
+      loading: false,
+      hasAccount: true,
+      authenticated: true,
+      user: res.user,
+    });
+    showToast("Đã tạo tài khoản cục bộ.");
+  }
+
+  async function handleLogout() {
+    if (!confirmLeaveDirty()) return;
+    try {
+      await api("/auth/logout", { method: "POST" });
+    } catch {
+      // Clear local auth state regardless
+    }
+    setAuthState((prev) => ({
+      ...prev,
+      authenticated: false,
+      user: null,
+    }));
+    setBooks([]);
+    setChapters([]);
+    setSelectedBookId("");
+    setSelectedChapterId("");
+  }
+
+  async function handleUpdateDisplayName(displayName) {
+    const user = await api("/auth/me", {
+      method: "PATCH",
+      body: JSON.stringify({ display_name: displayName }),
+    });
+    setAuthState((prev) => ({ ...prev, user }));
+    updatePreferences({ displayName: user.display_name });
+  }
+
+  async function handleChangePassword(payload) {
+    await api("/auth/password", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async function handleUploadAvatar(dataUrl) {
+    const user = await api("/auth/avatar", {
+      method: "PUT",
+      body: JSON.stringify({ data_url: dataUrl }),
+    });
+    const bust = `t=${Date.now()}`;
+    setAuthState((prev) => ({
+      ...prev,
+      user: {
+        ...user,
+        avatar_url: user.avatar_url ? `${user.avatar_url}?${bust}` : null,
+      },
+    }));
+  }
+
+  async function handleDeleteAvatar() {
+    await api("/auth/avatar", { method: "DELETE" });
+    setAuthState((prev) => ({
+      ...prev,
+      user: prev.user
+        ? { ...prev.user, has_avatar: false, avatar_url: null }
+        : null,
+    }));
+  }
+
+  const loadVersionList = useCallback(async (bookId, chapterId) => {
+    if (!bookId || !chapterId) return;
+    setLoadingVersions(true);
+    try {
+      const list = await api(
+        `/books/${bookId}/chapters/${chapterId}/versions`,
+      );
+      if (
+        selectedBookIdRef.current === String(bookId) &&
+        selectedChapterIdRef.current === String(chapterId)
+      ) {
+        setVersionsList(list);
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoadingVersions(false);
+    }
+  }, []);
+
+  function handleOpenHistory() {
     if (!selectedBookId || !selectedChapter) return;
-    const bookId = selectedBookId;
-    const chapterId = selectedChapter.id;
-    if (!chapterContextNotesDraft.trim()) return;
-    const contextNotes = chapterContextNotesToSave;
-    if (contextNotes.length > CONTEXT_LIMIT) return;
-    const requestId = ++chapterContextSaveRef.current;
+    setHistoryOpen(true);
+    setSelectedVersion(null);
+    loadVersionList(selectedBookId, selectedChapter.id);
+  }
 
-    setSavingContext(true);
-    setError("");
-    setContextNotice("");
+  async function handleSelectVersion(versionId) {
+    if (!selectedBookId || !selectedChapter) return;
+    setLoadingVersionDetail(true);
     try {
-      const updated = await api(
-        `/books/${bookId}/chapters/${chapterId}/context`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({ context_notes: contextNotes }),
-        },
+      const detail = await api(
+        `/books/${selectedBookId}/chapters/${selectedChapter.id}/versions/${versionId}`,
       );
-      if (
-        selectedBookIdRef.current !== bookId ||
-        selectedChapterIdRef.current !== String(chapterId)
-      ) return;
-      setChapters((current) =>
-        current.map((chapter) => chapter.id === updated.id ? updated : chapter),
-      );
-      setContextFields(emptyContext());
-      updateBookSummary(
-        bookId,
-        chapters.map((chapter) => chapter.id === updated.id ? updated : chapter),
-        updated.updated_at,
-      );
-      setContextNotice("Ghi chú chương đã được lưu.");
-    } catch (requestError) {
-      if (
-        selectedBookIdRef.current === bookId &&
-        selectedChapterIdRef.current === String(chapterId)
-      ) setError(requestError.message);
+      setSelectedVersion(detail);
+    } catch (err) {
+      setError(err.message);
     } finally {
-      if (
-        chapterContextSaveRef.current === requestId
-      ) setSavingContext(false);
+      setLoadingVersionDetail(false);
     }
   }
 
-  async function saveSavedBookContext(event) {
-    event.preventDefault();
-    if (!selectedBookId || savedBookContextEdit === null) return;
-    const bookId = selectedBookId;
-    const requestId = ++bookContextSaveRef.current;
-    if (savedBookContextEdit.length > CONTEXT_LIMIT) {
-      setError(`Ghi chú sách vượt giới hạn ${CONTEXT_LIMIT.toLocaleString("vi-VN")} ký tự.`);
-      return;
-    }
-    setSavingBookContext(true);
-    setError("");
-    try {
-      const updated = await api(`/books/${bookId}/context`, {
-        method: "PATCH",
-        body: JSON.stringify({ context_notes: savedBookContextEdit }),
-      });
-      if (selectedBookIdRef.current === bookId) {
-        setSavedBookContextNotes(updated.context_notes ?? "");
-        setSavedBookContextEdit(null);
-        setBookContextNotice("Ghi chú đã lưu được cập nhật.");
-      }
-    } catch (requestError) {
-      if (selectedBookIdRef.current === bookId) setError(requestError.message);
-    } finally {
-      if (bookContextSaveRef.current === requestId) setSavingBookContext(false);
-    }
-  }
-
-  async function deleteSavedBookContext() {
-    if (!selectedBookId || !savedBookContextNotes.trim()) return;
-    if (!window.confirm("Xóa toàn bộ ghi chú đã lưu cho sách này?")) return;
-    const bookId = selectedBookId;
-    const requestId = ++bookContextSaveRef.current;
-    setSavingBookContext(true);
-    setError("");
-    try {
-      const updated = await api(`/books/${bookId}/context`, {
-        method: "PATCH",
-        body: JSON.stringify({ context_notes: "" }),
-      });
-      if (selectedBookIdRef.current === bookId) {
-        setSavedBookContextNotes(updated.context_notes ?? "");
-        setSavedBookContextEdit(null);
-        setBookContextNotice("Đã xóa ghi chú sách.");
-      }
-    } catch (requestError) {
-      if (selectedBookIdRef.current === bookId) setError(requestError.message);
-    } finally {
-      if (bookContextSaveRef.current === requestId) setSavingBookContext(false);
-    }
-  }
-
-  async function saveSavedChapterContext(event) {
-    event.preventDefault();
-    if (!selectedBookId || !selectedChapter || savedChapterContextEdit === null) return;
-    const bookId = selectedBookId;
-    const chapterId = selectedChapter.id;
-    const requestId = ++chapterContextSaveRef.current;
-    if (savedChapterContextEdit.length > CONTEXT_LIMIT) {
-      setError(`Ghi chú chương vượt giới hạn ${CONTEXT_LIMIT.toLocaleString("vi-VN")} ký tự.`);
-      return;
-    }
-    setSavingContext(true);
+  async function handleRestoreVersion(versionObj) {
+    if (!selectedBookId || !selectedChapter || !versionObj || translating) return;
+    const msg = translationDirty
+      ? "Bản nháp hiện tại có thay đổi chưa lưu. Khôi phục phiên bản cũ sẽ thay thế toàn bộ nội dung hiện tại. Tiếp tục?"
+      : "Khôi phục phiên bản này làm bản dịch hiện tại?";
+    if (!window.confirm(msg)) return;
+    setRestoringVersion(true);
     setError("");
     try {
       const updated = await api(
-        `/books/${bookId}/chapters/${chapterId}/context`,
+        `/books/${selectedBookId}/chapters/${selectedChapter.id}/versions/${versionObj.id}/restore`,
         {
-          method: "PATCH",
-          body: JSON.stringify({ context_notes: savedChapterContextEdit }),
+          method: "POST",
+          body: JSON.stringify({
+            expected_text_version: selectedChapter.text_version ?? 0,
+          }),
         },
       );
-      if (
-        selectedBookIdRef.current === bookId &&
-        selectedChapterIdRef.current === String(chapterId)
-      ) {
-        const updatedChapters = chapters.map((chapter) =>
-          chapter.id === updated.id ? updated : chapter,
-        );
-        setChapters((current) =>
-          current.map((chapter) => chapter.id === updated.id ? updated : chapter),
-        );
-        updateBookSummary(bookId, updatedChapters, updated.updated_at);
-        setSavedChapterContextEdit(null);
-        setContextNotice("Ghi chú đã lưu được cập nhật.");
-      }
-    } catch (requestError) {
-      if (
-        selectedBookIdRef.current === bookId &&
-        selectedChapterIdRef.current === String(chapterId)
-      ) setError(requestError.message);
-    } finally {
-      if (chapterContextSaveRef.current === requestId) setSavingContext(false);
-    }
-  }
-
-  async function deleteSavedChapterContext() {
-    if (!selectedBookId || !selectedChapter?.context_notes?.trim()) return;
-    if (!window.confirm("Xóa toàn bộ ghi chú đã lưu cho chương này?")) return;
-    const bookId = selectedBookId;
-    const chapterId = selectedChapter.id;
-    const requestId = ++chapterContextSaveRef.current;
-    setSavingContext(true);
-    setError("");
-    try {
-      const updated = await api(
-        `/books/${bookId}/chapters/${chapterId}/context`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({ context_notes: "" }),
-        },
+      const nextChapters = chapters.map((c) =>
+        c.id === updated.id ? updated : c,
       );
-      if (
-        selectedBookIdRef.current === bookId &&
-        selectedChapterIdRef.current === String(chapterId)
-      ) {
-        const updatedChapters = chapters.map((chapter) =>
-          chapter.id === updated.id ? updated : chapter,
-        );
-        setChapters((current) =>
-          current.map((chapter) => chapter.id === updated.id ? updated : chapter),
-        );
-        updateBookSummary(bookId, updatedChapters, updated.updated_at);
-        setSavedChapterContextEdit(null);
-        setContextNotice("Đã xóa ghi chú chương.");
+      setChapters(nextChapters);
+      setTranslationDraft(updated.translated_text ?? "");
+      setVersionConflict(null);
+      setLastAutoSavedAt(null);
+      syncBookSummaryFromChapters(selectedBookId, nextChapters, updated.updated_at);
+      loadBookConsistency(selectedBookId);
+      loadLibraryConsistency();
+      loadVersionList(selectedBookId, selectedChapter.id);
+      setSelectedVersion(null);
+      showToast("Đã khôi phục phiên bản bản dịch.");
+    } catch (err) {
+      if (err.status === 409) {
+        setVersionConflict(err.message);
+      } else {
+        setError(err.message);
       }
-    } catch (requestError) {
-      if (
-        selectedBookIdRef.current === bookId &&
-        selectedChapterIdRef.current === String(chapterId)
-      ) setError(requestError.message);
     } finally {
-      if (chapterContextSaveRef.current === requestId) setSavingContext(false);
+      setRestoringVersion(false);
     }
   }
 
-  async function deleteSelectedChapter() {
-    if (!selectedBookId || !selectedChapter || creating || deletingChapter || translating) return;
-    if (!window.confirm(`Xóa chương “${selectedChapter.title}”? Không thể hoàn tác.`)) return;
-    if (translationDirty && !confirmDiscardTranslationEdit()) return;
-    const bookId = selectedBookId;
-    const chapterId = selectedChapter.id;
-    const priorIndex = selectedChapterIndex;
-    setDeletingChapter(true);
-    setError("");
-    try {
-      await api(`/books/${bookId}/chapters/${chapterId}`, { method: "DELETE" });
-      if (selectedBookIdRef.current !== bookId) return;
-      const remainingChapters = chapters.filter((chapter) => chapter.id !== chapterId);
-      setChapters(remainingChapters);
-      setSelectedChapterId(
-        String(remainingChapters[Math.min(priorIndex, remainingChapters.length - 1)]?.id ?? ""),
-      );
-      setContextFields(emptyContext());
-      setBookContextFields(emptyContext());
-      updateBookSummary(bookId, remainingChapters);
-    } catch (requestError) {
-      if (selectedBookIdRef.current === bookId) setError(requestError.message);
-    } finally {
-      setDeletingChapter(false);
+  async function handleReloadLatestChapter() {
+    if (!selectedBookId || !selectedChapter) return;
+    const refreshed = await loadChapters(selectedBookId, selectedChapter.id);
+    if (refreshed) {
+      const latest = refreshed.find((c) => c.id === selectedChapter.id);
+      if (latest) {
+        setTranslationDraft(latest.translated_text ?? "");
+      }
     }
+    setVersionConflict(null);
+    setLastAutoSavedAt(null);
+    loadBookConsistency(selectedBookId);
+    showToast("Đã tải lại bản dịch mới nhất.");
   }
 
-  async function saveTranslation() {
-    if (!selectedBookId || !selectedChapter || !translationDirty || savingTranslation) {
+  async function handleSaveTranslation({ forceOverwrite = false } = {}) {
+    if (
+      !selectedBookId ||
+      !selectedChapter ||
+      (!translationDirty && !forceOverwrite) ||
+      savingTranslation
+    ) {
       return;
     }
-    const bookId = selectedBookId;
-    const chapterId = selectedChapter.id;
-    const requestId = ++translationSaveRef.current;
+    window.clearTimeout(autoSaveTimerRef.current);
     setSavingTranslation(true);
-    setTranslationNotice("");
     setError("");
+    const reqBookId = selectedBookId;
+    const reqChapterId = selectedChapter.id;
     try {
+      const bodyPayload = {
+        translated_text: translationDraft,
+        autosave: false,
+      };
+      if (!forceOverwrite) {
+        bodyPayload.expected_text_version = selectedChapter.text_version ?? 0;
+      }
       const updated = await api(
-        `/books/${bookId}/chapters/${chapterId}/translation`,
+        `/books/${reqBookId}/chapters/${reqChapterId}/translation`,
         {
           method: "PATCH",
-          body: JSON.stringify({ translated_text: translationDraft }),
+          body: JSON.stringify(bodyPayload),
         },
       );
-      if (
-        selectedBookIdRef.current !== bookId ||
-        selectedChapterIdRef.current !== String(chapterId)
-      ) return;
-      setChapters((current) =>
-        current.map((chapter) => chapter.id === updated.id ? updated : chapter),
+      const nextChapters = chapters.map((c) =>
+        c.id === updated.id ? updated : c,
       );
-      updateBookSummary(
-        bookId,
-        chapters.map((chapter) => chapter.id === updated.id ? updated : chapter),
-        updated.updated_at,
-      );
+      setChapters(nextChapters);
+      syncBookSummaryFromChapters(reqBookId, nextChapters, updated.updated_at);
       setTranslationDraft(updated.translated_text);
-      setTranslationNotice("Bản chỉnh sửa đã được lưu.");
-    } catch (requestError) {
-      if (
-        selectedBookIdRef.current === bookId &&
-        selectedChapterIdRef.current === String(chapterId)
-      ) setError(requestError.message);
+      setVersionConflict(null);
+      setLastAutoSavedAt(null);
+      loadBookConsistency(reqBookId);
+      loadLibraryConsistency();
+      if (historyOpenRef.current) {
+        loadVersionList(reqBookId, reqChapterId);
+      }
+      showToast(forceOverwrite ? "Đã ghi đè bằng bản của bạn." : "Đã lưu bản dịch.");
+    } catch (err) {
+      if (err.status === 409) {
+        setVersionConflict(err.message);
+      } else {
+        setError(err.message);
+      }
     } finally {
-      if (translationSaveRef.current === requestId) setSavingTranslation(false);
+      setSavingTranslation(false);
     }
   }
 
-  async function translateChapter() {
-    if (!selectedBookId || !selectedChapter || translating || controllerRef.current) return;
-    const requestBookId = selectedBookId;
-    const requestChapterId = String(selectedChapter.id);
+  // Debounced auto-save (2500ms) with optimistic concurrency check
+  useEffect(() => {
+    window.clearTimeout(autoSaveTimerRef.current);
+    if (
+      preferences.autoSave === false ||
+      !selectedBookId ||
+      !selectedChapter ||
+      selectedChapter.translated_text == null ||
+      !translationDirty ||
+      translating ||
+      liveTranslation ||
+      savingTranslation ||
+      versionConflict ||
+      view !== "editor"
+    ) {
+      return undefined;
+    }
+
+    const reqBookId = selectedBookId;
+    const reqChapterId = selectedChapter.id;
+    const reqText = translationDraft;
+    const reqVersion = selectedChapter.text_version ?? 0;
+
+    autoSaveTimerRef.current = window.setTimeout(async () => {
+      if (
+        selectedBookIdRef.current !== reqBookId ||
+        selectedChapterIdRef.current !== String(reqChapterId)
+      ) {
+        return;
+      }
+      setAutoSaving(true);
+      try {
+        const updated = await api(
+          `/books/${reqBookId}/chapters/${reqChapterId}/translation`,
+          {
+            method: "PATCH",
+            body: JSON.stringify({
+              translated_text: reqText,
+              autosave: true,
+              expected_text_version: reqVersion,
+            }),
+          },
+        );
+        if (
+          selectedBookIdRef.current !== reqBookId ||
+          selectedChapterIdRef.current !== String(reqChapterId)
+        ) {
+          return;
+        }
+        // Update chapter row metadata/baseline WITHOUT resetting user's live draft
+        setChapters((prev) =>
+          prev.map((c) => (c.id === updated.id ? updated : c)),
+        );
+        setLastAutoSavedAt(updated.updated_at || new Date().toISOString().replace("T", " ").slice(0, 19));
+        loadBookConsistency(reqBookId);
+        if (historyOpenRef.current) {
+          loadVersionList(reqBookId, reqChapterId);
+        }
+      } catch (err) {
+        if (
+          selectedBookIdRef.current === reqBookId &&
+          selectedChapterIdRef.current === String(reqChapterId)
+        ) {
+          if (err.status === 409) {
+            setVersionConflict(err.message);
+          }
+        }
+      } finally {
+        setAutoSaving(false);
+      }
+    }, 2500);
+
+    return () => window.clearTimeout(autoSaveTimerRef.current);
+  }, [
+    preferences.autoSave,
+    selectedBookId,
+    selectedChapter?.id,
+    selectedChapter?.text_version,
+    selectedChapter?.translated_text,
+    translationDraft,
+    translationDirty,
+    translating,
+    liveTranslation,
+    savingTranslation,
+    versionConflict,
+    view,
+    loadBookConsistency,
+    loadVersionList,
+  ]);
+
+  async function handleTranslateChapter() {
+    if (
+      !selectedBookId ||
+      !selectedChapter ||
+      translating ||
+      controllerRef.current
+    ) {
+      return;
+    }
+    const reqBookId = selectedBookId;
+    const reqChapterId = String(selectedChapter.id);
     const controller = new AbortController();
     controllerRef.current = controller;
     setTranslating(true);
     setLiveTranslation("");
-    setStreamStatus("Đang kết nối với Ollama…");
+    setStreamStatus("Đang kết nối mô hình dịch…");
     setPerformance(null);
+    setGlossaryChangedSinceTranslate(false);
     setError("");
 
     try {
       const response = await fetch(
-        `${API_BASE}/books/${requestBookId}/chapters/${requestChapterId}/translate/stream`,
-        { method: "POST", signal: controller.signal },
+        `${API_BASE}/books/${reqBookId}/chapters/${reqChapterId}/translate/stream`,
+        { method: "POST", signal: controller.signal, credentials: "include" },
       );
+      if (response.status === 401 && unauthorizedHandler) {
+        unauthorizedHandler();
+      }
       if (!response.ok) {
         const body = await response.json().catch(() => null);
-        throw new Error(body?.detail ?? `Không thể bắt đầu dịch (${response.status}).`);
+        throw new Error(body?.detail ?? `Không thể dịch (${response.status})`);
       }
-      if (!response.body) throw new Error("Trình duyệt không hỗ trợ luồng phản hồi này.");
-
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
       let completed = false;
       let completedUpdatedAt = null;
+
       const handleEvent = (block) => {
-        if (
-          controller.signal.aborted ||
-          selectedBookIdRef.current !== requestBookId ||
-          selectedChapterIdRef.current !== requestChapterId
-        ) return;
+        if (controller.signal.aborted) return;
         let eventName = "message";
         const data = [];
         for (const line of block.split(/\r?\n/)) {
@@ -1006,30 +1618,31 @@ function App() {
         if (!data.length) return;
         const payload = JSON.parse(data.join("\n"));
         if (eventName === "delta") {
-          setLiveTranslation((current) => current + payload.text);
-          setStreamStatus("Đang tạo bản dịch");
+          setLiveTranslation((curr) => curr + payload.text);
+          setStreamStatus("Đang dịch theo ngữ cảnh…");
         } else if (eventName === "completed") {
-          setChapters((current) =>
-            current.map((chapter) =>
-              chapter.id === payload.chapter.id
+          setChapters((prev) =>
+            prev.map((c) =>
+              c.id === payload.chapter.id
                 ? {
-                    ...chapter,
+                    ...c,
                     ...payload.chapter,
-                    source_text: chapter.source_text,
-                    context_notes: chapter.context_notes,
+                    source_text: c.source_text,
+                    context_notes: c.context_notes,
                   }
-                : chapter,
+                : c,
             ),
           );
           setPerformance(payload.metrics);
           setTranslationDraft(payload.chapter.translated_text ?? "");
-          setTranslationNotice("");
           setLiveTranslation("");
-          setStreamStatus("Bản dịch đã được lưu");
+          setStreamStatus("");
           completedUpdatedAt = payload.chapter.updated_at;
           completed = true;
         } else if (eventName === "error") {
-          throw new Error(payload.message ?? "Ollama không thể hoàn tất bản dịch.");
+          throw new Error(
+            payload.message ?? "Mô hình không hoàn tất bản dịch.",
+          );
         }
       };
 
@@ -1038,38 +1651,34 @@ function App() {
         buffer += decoder.decode(value, { stream: !done });
         let boundary = buffer.match(/\r?\n\r?\n/);
         while (boundary) {
-          const boundaryIndex = boundary.index;
-          handleEvent(buffer.slice(0, boundaryIndex));
-          buffer = buffer.slice(boundaryIndex + boundary[0].length);
+          handleEvent(buffer.slice(0, boundary.index));
+          buffer = buffer.slice(boundary.index + boundary[0].length);
           boundary = buffer.match(/\r?\n\r?\n/);
         }
         if (done) break;
       }
       if (buffer.trim()) handleEvent(buffer);
-      if (!completed && !controller.signal.aborted) {
-        throw new Error("Luồng dịch đã kết thúc mà không có xác nhận hoàn tất.");
-      }
       if (completed) {
-        const refreshedChapters = await loadChapters(requestBookId);
-        if (refreshedChapters) {
-          updateBookSummary(
-            requestBookId,
-            refreshedChapters,
-            completedUpdatedAt,
-          );
+        const refreshed = await loadChapters(reqBookId, reqChapterId);
+        if (refreshed) {
+          syncBookSummaryFromChapters(reqBookId, refreshed, completedUpdatedAt);
         }
+        setVersionConflict(null);
+        setLastAutoSavedAt(null);
+        loadBookConsistency(reqBookId);
+        loadLibraryConsistency();
+        if (historyOpenRef.current) {
+          loadVersionList(reqBookId, reqChapterId);
+        }
+        showToast("Đã hoàn tất bản dịch.");
       }
-    } catch (requestError) {
-      const selectionStillMatches =
-        selectedBookIdRef.current === requestBookId &&
-        selectedChapterIdRef.current === requestChapterId;
+    } catch (err) {
       setLiveTranslation("");
-      if (controller.signal.aborted && selectionStillMatches) {
-        setStreamStatus("Đã hủy. Bản dịch dở dang chưa được lưu.");
-      } else if (!controller.signal.aborted && selectionStillMatches) {
-        setError(requestError.message);
-        setStreamStatus("Bản dịch chưa hoàn tất; nội dung dở dang chưa được lưu.");
-        await loadChapters(requestBookId);
+      if (controller.signal.aborted) {
+        setStreamStatus("Đã hủy dịch.");
+      } else {
+        setError(err.message);
+        setStreamStatus("");
       }
     } finally {
       if (controllerRef.current === controller) {
@@ -1079,848 +1688,413 @@ function App() {
     }
   }
 
-  function cancelTranslation() {
-    setLiveTranslation("");
-    controllerRef.current?.abort();
-  }
+  const activeMetrics = performance ?? readMetrics(selectedChapter);
+  const recentBooks = books.slice(0, 4);
+  const activeDisplayName =
+    authState.hasAccount && authState.authenticated && authState.user?.display_name
+      ? authState.user.display_name
+      : preferences.displayName;
+  const activeAvatarUrl =
+    authState.hasAccount && authState.authenticated && authState.user?.avatar_url
+      ? `${API_BASE}${authState.user.avatar_url}`
+      : null;
+  const chapterConsistency = useMemo(() => {
+    if (!selectedChapter || !bookConsistency?.chapters) return null;
+    return (
+      bookConsistency.chapters.find((c) => c.chapter_id === selectedChapter.id) ??
+      null
+    );
+  }, [selectedChapter?.id, bookConsistency]);
 
-  function changeContext(key, value, isNewChapter = false) {
-    const setFields = isNewChapter ? setNewContext : setContextFields;
-    setFields((current) => ({ ...current, [key]: value }));
-    if (!isNewChapter) setContextNotice("");
-  }
-
-  function changeBookContext(key, value) {
-    setBookContextFields((current) => ({ ...current, [key]: value }));
-    setBookContextNotice("");
-  }
-
-  function chooseChapter(index) {
-    if (
-      index >= 0 &&
-      index < chapters.length &&
-      String(chapters[index].id) !== selectedChapterId &&
-      confirmDiscardTranslationEdit()
-    ) {
-      setSelectedChapterId(String(chapters[index].id));
-    }
-  }
-
-  function confirmDiscardTranslationEdit() {
-    return !translationDirty || window.confirm(
-      "Bản dịch có chỉnh sửa chưa lưu. Rời chương sẽ bỏ các thay đổi này. Tiếp tục?",
+  // Fullscreen Landing View
+  if (view === "landing") {
+    return (
+      <>
+        <LandingView
+          booksCount={books.length}
+          needsLogin={authState.hasAccount && !authState.authenticated}
+          onOpenLibrary={() => navigateTo("library")}
+          onOpenReaderPreview={() => {
+            if (books[0]) {
+              openProjectInReader(books[0].id, "library");
+            } else {
+              navigateTo("new");
+            }
+          }}
+          onStartNew={() => navigateTo("new")}
+          runtimeModel={runtimeModel}
+        />
+        {toast && (
+          <div className="nt-toast" role="status" aria-live="polite">
+            <Icon name="check" size={14} /> {toast}
+          </div>
+        )}
+      </>
     );
   }
 
-  const displayTranslation = translating || liveTranslation
-    ? liveTranslation
-    : selectedChapter?.translated_text ?? "";
-  const activeMetrics = performance ?? readMetrics(selectedChapter);
-  const hasPerformance = !translating && !liveTranslation && activeMetrics && [
-    activeMetrics.total_duration,
-    activeMetrics.eval_count,
-    activeMetrics.tokens_per_second,
-  ].some(Number.isFinite);
-  const bookContextOverLimit = bookContextNotesToSave.length > CONTEXT_LIMIT;
-  const chapterContextOverLimit = chapterContextNotesToSave.length > CONTEXT_LIMIT;
-  const newChapterContextOverLimit = newChapterNotesDraft.length > CONTEXT_LIMIT;
+  // Auth gate when a local account exists and user is not logged in
+  if (!authState.loading && authState.hasAccount && !authState.authenticated) {
+    return <LoginView onLogin={handleLogin} runtimeModel={runtimeModel} />;
+  }
 
+  // Fullscreen Distraction-Free Reader View
+  if (view === "reader") {
+    return (
+      <>
+        <ReaderView
+          book={selectedBook}
+          chapter={selectedChapter}
+          chapterIndex={selectedChapterIndex}
+          chapters={chapters}
+          exportUrl={exportUrl}
+          onExitReader={() => navigateTo(readerReturnView || "library")}
+          onOpenEditor={() => navigateTo("editor")}
+          onSelectChapter={(chId) => setSelectedChapterId(String(chId))}
+          onUpdatePreferences={updatePreferences}
+          preferences={preferences}
+        />
+        {toast && (
+          <div className="nt-toast" role="status" aria-live="polite">
+            <Icon name="check" size={14} /> {toast}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  // Main Workspace Shell (Library, New Project, Editor, Context Vault, Settings)
   return (
-    <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${contextOpen ? "" : "context-closed"}`}>
-      <a className="skip-link" href="#translation-workspace">Bỏ qua điều hướng</a>
-      <header className="topbar">
-        <div className="brand-group">
+    <div className="nt-workspace-shell">
+      <header className="nt-topbar">
+        <div className="nt-topbar-brand-col">
           <button
-            aria-label={sidebarCollapsed ? "Mở thanh bên" : "Thu gọn thanh bên"}
-            aria-expanded={!sidebarCollapsed}
-            className="icon-button sidebar-toggle"
-            onClick={() => setSidebarCollapsed((current) => !current)}
+            className="nt-wordmark"
+            onClick={() => navigateTo("landing")}
+            title="Về trang giới thiệu"
+            translate="no"
             type="button"
           >
-            <Icon name={sidebarCollapsed ? "sidebarOpen" : "sidebarClose"} />
+            <span className="nt-wordmark-dark">novel</span>
+            <span className="nt-wordmark-accent">trans.</span>
           </button>
-          <a className="brand" href="/" aria-label="NovelTrans" translate="no">
-            <span className="brand-mark" aria-hidden="true">N</span>
-            <h1>Novel<span>Trans</span></h1>
-          </a>
         </div>
-        <button
-          aria-label="Mở hoặc ẩn ngăn ngữ cảnh"
-          aria-expanded={contextOpen}
-          className="topbar-context-toggle"
-          onClick={() => setContextOpen((current) => !current)}
-          type="button"
-        >
-          <Icon name="contextPanel" /> Ngữ cảnh
-        </button>
-        <div className="runtime-state" aria-label="Trạng thái mô hình dịch">
-          <span className="status-dot" />
-          <span>{runtimeProvider === "openai_compat" ? "Cloud API" : "Ollama"}</span>
-          <strong translate="no">{runtimeModel}</strong>
-          <span className="runtime-separator" aria-hidden="true" />
-          <span>{runtimeProvider === "openai_compat" ? "Cloud" : "Chạy tại máy"}</span>
+
+        <div className="nt-topbar-main">
+          <span className="nt-topbar-label">Không gian làm việc</span>
+
+          <div className="nt-topbar-right">
+            <button
+              className="nt-model-chip"
+              onClick={() => navigateTo("settings")}
+              title={`Trạng thái: ${healthStatus} · ${runtimeProvider}`}
+              type="button"
+            >
+              <span
+                className={`nt-dot ${healthStatus === "ok" ? "ok" : "err"}`}
+              />
+              <span translate="no">{runtimeModel}</span>
+            </button>
+
+            <button
+              aria-label="Cài đặt hồ sơ"
+              className="nt-avatar-btn"
+              onClick={() => navigateTo("settings")}
+              title={activeDisplayName}
+              type="button"
+            >
+              {activeAvatarUrl ? (
+                <img
+                  alt={activeDisplayName}
+                  className="nt-topbar-avatar-img"
+                  src={activeAvatarUrl}
+                />
+              ) : (
+                userInitials(activeDisplayName)
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
-      {error && (
-        <div className="error-banner" role="alert">
-          <strong>Không thể hoàn tất thao tác.</strong>
-          <span>{error}</span>
-          {runtimeProvider === "ollama" && error.includes("Ollama") && (
-            <span className="error-hint">
-              Kiểm tra Ollama đang chạy và đã tải model <code>{runtimeModel}</code>.
-            </span>
-          )}
-          <button
-            aria-label="Đóng thông báo lỗi"
-            className="error-dismiss"
-            onClick={() => setError("")}
-            type="button"
-          >Đóng</button>
-        </div>
-      )}
-
-      <main className="studio-layout" id="translation-workspace">
-        <aside className="library-panel" aria-label="Thư viện sách và chương">
-          <section className="sidebar-section book-section">
-            <div className="sidebar-heading">
-              <div>
-                <p className="eyebrow">THƯ VIỆN</p>
-                <h2>Sách</h2>
-              </div>
-              <span className="count-pill">{books.length.toString().padStart(2, "0")}</span>
-            </div>
-            <form className="new-book-form" onSubmit={submitBook}>
-              <label className="visually-hidden" htmlFor="book-title">Tên sách mới</label>
-              <label className="visually-hidden" htmlFor="book-genre">Thể loại sách</label>
-              <select
-                id="book-genre"
-                onChange={(event) => setNewBookGenre(event.target.value)}
-                value={newBookGenre}
-              >
-                {BOOK_GENRES.map(({ value, label }) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
-              </select>
-              <input
-                autoComplete="off"
-                id="book-title"
-                maxLength={300}
-                name="book-title"
-                onChange={(event) => setBookTitle(event.target.value)}
-                placeholder="Tên sách mới…"
-                value={bookTitle}
-              />
+      <div className="nt-workspace-body">
+        <aside className="nt-sidebar" aria-label="Điều hướng không gian làm việc">
+          <div className="nt-side-section">
+            <span className="nt-side-kicker">WORKSPACE</span>
+            <nav className="nt-side-nav">
               <button
-                aria-label="Tạo sách"
-                className="icon-button create-book-button"
-                disabled={creating || !bookTitle.trim()}
-                type="submit"
-              ><Icon name="plus" /></button>
-            </form>
+                className={`nt-side-link ${
+                  view === "library" || view === "editor" ? "active" : ""
+                }`}
+                onClick={() => navigateTo("library")}
+                type="button"
+              >
+                <Icon name="bookshelf" size={16} />
+                <span>Tủ sách</span>
+              </button>
 
-            <div className="book-list" aria-live="polite">
-              {books.map((book) => (
-                <button
-                  aria-current={String(book.id) === selectedBookId ? "true" : undefined}
-                  className={`book-item ${String(book.id) === selectedBookId ? "selected" : ""}`}
-                  key={book.id}
-                  onClick={() => {
-                    if (
-                      String(book.id) !== selectedBookId &&
-                      confirmDiscardTranslationEdit()
-                    ) {
-                      setSelectedBookId(String(book.id));
-                    }
-                  }}
-                  type="button"
-                >
-                  <span className="book-glyph" aria-hidden="true"><Icon name="book" /></span>
-                  <span className="book-copy">
-                    <strong>{book.title}</strong>
-                    <small>
-                      {book.chapter_count ?? 0} chương · {formatUpdatedAt(book.last_updated_at ?? book.created_at)}
-                    </small>
-                  </span>
-                  <span className={`book-status ${book.translation_status ?? "empty"}`}>
-                    {book.translation_status === "completed"
-                      ? "Hoàn tất"
-                      : book.translation_status === "in_progress"
-                        ? "Đang dịch"
-                        : book.translation_status === "untranslated"
-                          ? "Chưa dịch"
-                          : "Mới"}
-                  </span>
-                </button>
-              ))}
-              {!books.length && !loadingBooks && (
-                <p className="empty-note">Chưa có sách. Tạo một cuốn để bắt đầu.</p>
-              )}
-              {loadingBooks && !books.length && <p className="empty-note">Đang tải thư viện…</p>}
-            </div>
-          </section>
+              <button
+                className={`nt-side-link ${view === "new" ? "active" : ""}`}
+                onClick={() => navigateTo("new")}
+                type="button"
+              >
+                <Icon name="plus" size={16} />
+                <span>Bản dịch mới</span>
+              </button>
 
-          {selectedBook && (
-            <section className="sidebar-section chapter-section">
-              <div className="sidebar-heading">
-                <div>
-                  <p className="eyebrow">MỤC LỤC</p>
-                  <h2>Chương</h2>
-                </div>
-                <span className="count-pill">{chapters.length.toString().padStart(2, "0")}</span>
+              <button
+                className={`nt-side-link ${view === "context" ? "active" : ""}`}
+                onClick={() => navigateTo("context")}
+                type="button"
+              >
+                <Icon name="sparkles" size={16} />
+                <span>Tủ ngữ cảnh</span>
+              </button>
+
+              <button
+                className={`nt-side-link ${view === "settings" ? "active" : ""}`}
+                onClick={() => navigateTo("settings")}
+                type="button"
+              >
+                <Icon name="settings" size={16} />
+                <span>Cài đặt</span>
+              </button>
+            </nav>
+          </div>
+
+          <div className="nt-side-divider" />
+
+          <div className="nt-side-section">
+            <span className="nt-side-kicker">GẦN ĐÂY</span>
+            {recentBooks.length ? (
+              <div className="nt-recent-list">
+                {recentBooks.map((book) => {
+                  const pct = bookProgress(book);
+                  const isCurrent =
+                    String(book.id) === selectedBookId &&
+                    (view === "editor" || view === "context");
+                  return (
+                    <button
+                      className={`nt-recent-item ${isCurrent ? "current" : ""}`}
+                      key={book.id}
+                      onClick={() => openProjectInEditor(book.id)}
+                      type="button"
+                    >
+                      <strong>{book.title}</strong>
+                      <span>
+                        {book.chapter_count > 0
+                          ? `Chương ${book.completed_chapter_count || 1} · ${pct}%`
+                          : "Chưa có chương"}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-              <nav className="chapter-list" aria-label={`Chương trong ${selectedBook.title}`}>
-                {chapters.map((chapter, index) => (
-                  <button
-                    aria-current={String(chapter.id) === selectedChapterId ? "true" : undefined}
-                    className={`chapter-item ${String(chapter.id) === selectedChapterId ? "active" : ""}`}
-                    key={chapter.id}
-                    onClick={() => chooseChapter(index)}
-                    type="button"
-                  >
-                    <span className="chapter-number">{String(chapter.chapter_number).padStart(2, "0")}</span>
-                    <span className="chapter-meta">
-                      <strong>{chapter.title}</strong>
-                      <small className={`chapter-status ${chapter.translation_status}`}>
-                        <span />
-                        {chapter.translation_status === "completed"
-                          ? "Đã dịch"
-                          : chapter.translation_status === "failed"
-                            ? "Lỗi lần dịch gần nhất"
-                            : "Chưa dịch"}
-                      </small>
-                    </span>
-                    <span className="visually-hidden">Chương {index + 1}</span>
-                  </button>
-                ))}
-                {loadingChapters && <p className="empty-note">Đang tải chương…</p>}
-                {!chapters.length && !loadingChapters && (
-                  <p className="empty-note">Chưa có chương trong sách này.</p>
-                )}
-              </nav>
-            </section>
-          )}
-
-          <div className="model-note">
-            <span className="model-label">{runtimeProvider === "openai_compat" ? "CLOUD MODEL" : "LOCAL MODEL"}</span>
-            <strong translate="no">{runtimeModel}</strong>
+            ) : (
+              <p className="nt-side-empty">Chưa có dự án nào.</p>
+            )}
           </div>
         </aside>
 
-        <section className="book-workspace" aria-label="Bàn dịch">
-          {selectedBook ? (
-            <>
-              <div className="workspace-toolbar">
-                <div className="workspace-title">
-                  <p className="eyebrow">ĐANG MỞ</p>
-                  <h2 title={selectedBook.title}>{selectedBook.title}</h2>
-                </div>
-                <div className="workspace-actions">
-                  <details className="export-menu">
-                    <summary className="secondary-button">
-                      <Icon name="download" /> Xuất bản dịch
-                    </summary>
-                    <div className="export-options">
-                      <div className="export-option-group">
-                        <strong>Chương hiện tại</strong>
-                        {canExportCurrent ? (
-                          <div>
-                            <a
-                              download
-                              href={exportUrl(selectedBook.id, "txt", selectedChapter.id)}
-                            >Tải .txt</a>
-                            <a
-                              download
-                              href={exportUrl(selectedBook.id, "md", selectedChapter.id)}
-                            >Tải .md</a>
-                          </div>
-                        ) : translationDirty ? (
-                          <span className="export-unavailable">Lưu chỉnh sửa trước khi tải</span>
-                        ) : (
-                          <span className="export-unavailable">Chưa có bản dịch hoàn tất</span>
-                        )}
-                      </div>
-                      <div className="export-option-group">
-                        <strong>Toàn bộ sách</strong>
-                        {canExportBook ? (
-                          <div>
-                            <a download href={exportUrl(selectedBook.id, "txt")}>Tải .txt</a>
-                            <a download href={exportUrl(selectedBook.id, "md")}>Tải .md</a>
-                          </div>
-                        ) : translationDirty ? (
-                          <span className="export-unavailable">Lưu chỉnh sửa trước khi tải</span>
-                        ) : (
-                          <span className="export-unavailable">Chưa có chương đã dịch</span>
-                        )}
-                      </div>
-                    </div>
-                  </details>
-                  <details className="chapter-creation" ref={chapterCreationRef}>
-                    <summary className="secondary-button">
-                      <Icon name="plus" /> Thêm chương
-                    </summary>
-                    <form onSubmit={submitChapter}>
-                      <h3>Chương mới</h3>
-                      <div className="form-row">
-                        <label className="chapter-position-field" htmlFor="chapter-position">
-                          <span>Vị trí chèn</span>
-                          <select
-                            id="chapter-position"
-                            onChange={(event) => setChapterInsertPosition(event.target.value)}
-                            value={chapterInsertPosition}
-                          >
-                            <option value="end">Cuối danh sách</option>
-                            <option disabled={!selectedChapter} value="before">
-                              Trước chương đang mở
-                            </option>
-                            <option disabled={!selectedChapter} value="after">
-                              Sau chương đang mở
-                            </option>
-                          </select>
-                          <small>Đánh số chương {insertionNumber}</small>
-                        </label>
-                        <label className="chapter-title-field" htmlFor="chapter-title">
-                          <span>Tiêu đề chương</span>
-                          <input
-                            id="chapter-title"
-                            maxLength={300}
-                            onChange={(event) => setChapterTitle(event.target.value)}
-                            required
-                            value={chapterTitle}
-                          />
-                        </label>
-                      </div>
-                      <label className="field-block source-input-field" htmlFor="new-source-text">
-                        <span>Văn bản nguồn · English</span>
-                        <textarea
-                          id="new-source-text"
-                          onChange={(event) => setSourceText(event.target.value)}
-                          required
-                          rows={7}
-                          value={sourceText}
-                        />
-                      </label>
-                      <fieldset className="new-chapter-context">
-                        <legend>Ghi chú riêng cho chương mới</legend>
-                        <ContextFields
-                          onChange={(key, value) => changeContext(key, value, true)}
-                          prefix="new-chapter"
-                          value={newContext}
-                        />
-                        <CharacterCounter label="Ghi chú chương" value={newChapterNotesDraft} />
-                        {newChapterContextOverLimit && (
-                          <p className="field-warning" role="alert">
-                            Rút ngắn ghi chú để nằm trong giới hạn trước khi lưu.
-                          </p>
-                        )}
-                      </fieldset>
-                      <div className="form-actions">
-                        <span>Bản gốc được giữ nguyên.</span>
-                        <button
-                          className="primary-button"
-                          disabled={creating || !sourceText.trim() || newChapterContextOverLimit}
-                          type="submit"
-                        >{creating ? "Đang lưu…" : "Lưu chương"}</button>
-                      </div>
-                    </form>
-                  </details>
-                  <button
-                    aria-expanded={contextOpen}
-                    className="secondary-button context-toggle-button"
-                    onClick={() => setContextOpen((current) => !current)}
-                    type="button"
-                  >
-                    {contextOpen ? "Ẩn ngữ cảnh" : "Mở ngữ cảnh"}
-                  </button>
-                </div>
-              </div>
-
-              {selectedChapter ? (
-                <div className="reader">
-                  <div className="reader-toolbar">
-                    <div className="chapter-title">
-                      <p className="eyebrow">CHƯƠNG {String(selectedChapter.chapter_number).padStart(2, "0")}</p>
-                      <h3>{selectedChapter.title}</h3>
-                    </div>
-                    <div className="reader-actions">
-                    <button
-                      className="cancel-button delete-chapter-button"
-                       disabled={creating || deletingChapter || translating}
-                      onClick={deleteSelectedChapter}
-                      type="button"
-                     >{deletingChapter ? "Đang xóa…" : "Xóa chương"}</button>
-                      <div className="chapter-navigation" aria-label="Điều hướng chương">
-                        <button
-                          aria-label="Chương trước"
-                          disabled={selectedChapterIndex <= 0}
-                          onClick={() => chooseChapter(selectedChapterIndex - 1)}
-                          type="button"
-                        ><Icon name="arrowLeft" /></button>
-                        <button
-                          aria-label="Chương tiếp theo"
-                          disabled={selectedChapterIndex < 0 || selectedChapterIndex >= chapters.length - 1}
-                          onClick={() => chooseChapter(selectedChapterIndex + 1)}
-                          type="button"
-                        ><Icon name="arrowRight" /></button>
-                      </div>
-                      <button
-                        className="secondary-button"
-                        disabled={extractingContext || translating || !selectedChapter.source_text?.trim()}
-                        onClick={extractChapterContext}
-                        type="button"
-                      >{extractingContext ? "Đang quét…" : "Quét ngữ cảnh"}</button>
-                      {translating ? (
-                        <button className="cancel-button" onClick={cancelTranslation} type="button">
-                          Hủy dịch
-                        </button>
-                      ) : (
-                        <button
-                          className="primary-button"
-                          disabled={translationDirty || savingTranslation}
-                          onClick={translateChapter}
-                          type="button"
-                        >
-                          {translationDirty
-                            ? "Lưu chỉnh sửa trước"
-                            : selectedChapter.translated_text
-                              ? "Dịch lại chương"
-                              : "Dịch chương"}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {selectedChapter.last_error && !translating && (
-                    <p className="chapter-error" role="status">{selectedChapter.last_error}</p>
-                  )}
-
-                  <div className={`translation-progress ${translating ? "active" : ""}`} aria-live="polite">
-                    <span>{streamStatus || "Văn bản nguồn được giữ nguyên trong mọi lần dịch."}</span>
-                    {translating && <span className="progress-track"><span /></span>}
-                    {!translating && selectedChapter.translation_status === "completed" && (
-                      <span className="completion-label">Bản dịch đã lưu</span>
-                    )}
-                  </div>
-
-                  <div className="translation-columns">
-                    <article className="text-panel source-panel" aria-label="Văn bản nguồn tiếng Anh">
-                      <div className="column-heading">
-                        <span>VĂN BẢN NGUỒN</span>
-                        <span className="language-tag">EN</span>
-                      </div>
-                      <div className="reading-copy source-copy">
-                        {selectedChapter.source_text}
-                      </div>
-                    </article>
-                    <article className="text-panel translated-panel" aria-label="Bản dịch tiếng Việt">
-                      <div className="column-heading">
-                        <span>BẢN DỊCH</span>
-                        <span className="language-tag">VI</span>
-                      </div>
-                      {canEditTranslation ? (
-                        <textarea
-                          aria-label="Biên tập bản dịch tiếng Việt"
-                          className="reading-copy translated-copy translation-editor"
-                          disabled={savingTranslation}
-                          onChange={(event) => {
-                            setTranslationDraft(event.target.value);
-                            setTranslationNotice("");
-                          }}
-                          onKeyDown={(event) => {
-                            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
-                              event.preventDefault();
-                              saveTranslation();
-                            }
-                          }}
-                          spellCheck
-                          value={translationDraft}
-                        />
-                      ) : displayTranslation ? (
-                        <div className="reading-copy translated-copy">
-                          {displayTranslation}
-                          {translating && <span className="stream-caret" aria-hidden="true" />}
-                        </div>
-                      ) : (
-                        <p className="translation-placeholder">
-                          {translating
-                            ? "Đang chờ những dòng đầu tiên…"
-                            : "Bản dịch sẽ xuất hiện tại đây khi bạn bắt đầu."}
-                        </p>
-                      )}
-                      {canEditTranslation && (
-                        <div className="translation-edit-footer">
-                          <span className="save-notice" role="status">
-                            {translationNotice ||
-                              (translationDirty ? "Có chỉnh sửa chưa lưu." : "Bản dịch đã lưu.")}
-                          </span>
-                          <button
-                            className="primary-button"
-                            disabled={!translationDirty || savingTranslation}
-                            onClick={saveTranslation}
-                            type="button"
-                          >{savingTranslation ? "Đang lưu…" : "Lưu bản dịch"}</button>
-                        </div>
-                      )}
-                      {liveTranslation && !translating && (
-                        <p className="draft-warning">Bản xem trước chưa hoàn tất — chưa được lưu.</p>
-                      )}
-                    </article>
-                  </div>
-
-                  {hasPerformance && (
-                    <div className="performance-strip" aria-label="Hiệu năng dịch">
-                      <span className="performance-label">HIỆU NĂNG</span>
-                      {formatDuration(activeMetrics.total_duration) && (
-                        <span><strong>{formatDuration(activeMetrics.total_duration)}</strong> thời gian dịch</span>
-                      )}
-                      {Number.isFinite(activeMetrics.eval_count) && (
-                        <span><strong>{activeMetrics.eval_count.toLocaleString("vi-VN")}</strong> token đầu ra</span>
-                      )}
-                      {Number.isFinite(activeMetrics.tokens_per_second) && (
-                        <span><strong>{activeMetrics.tokens_per_second.toFixed(1)}</strong> token/giây</span>
-                      )}
-                    </div>
-                  )}
-                  <div className="translation-meta">
-                    {selectedChapter.model_id && <span>MODEL · {selectedChapter.model_id}</span>}
-                    {selectedChapter.prompt_version && <span>PROMPT · {selectedChapter.prompt_version}</span>}
-                    {selectedChapter.translated_at && <span>{selectedChapter.translated_at}</span>}
-                  </div>
-                </div>
-              ) : (
-                <div className="reader-empty">
-                  <span className="empty-monogram" aria-hidden="true">01</span>
-                  <h3>{loadingChapters ? "Đang tải chương" : "Chưa có chương được chọn"}</h3>
-                  <p>{loadingChapters
-                    ? "Danh sách chương của sách đang được tải."
-                    : "Thêm chương để mở hai cột văn bản đối chiếu."}</p>
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="workspace-empty">
-              <span className="empty-monogram" aria-hidden="true">N</span>
-              <p className="eyebrow">BÀN DỊCH ANH–VIỆT</p>
-              <h2>{loadingBooks ? "Đang mở thư viện" : "Chọn một cuốn sách"}</h2>
-              <p>Tạo sách mới hoặc chọn một cuốn trong thư viện để bắt đầu dịch theo chương.</p>
+        <main className="nt-canvas">
+          {error && (
+            <div className="nt-alert" role="alert">
+              <span>{error}</span>
+              <button onClick={() => setError("")} type="button">
+                Đóng
+              </button>
             </div>
           )}
-        </section>
 
-        {selectedBook && (
-          <aside className={`context-inspector ${contextOpen ? "" : "is-closed"}`} aria-label="Ngữ cảnh dịch">
-            <div className="inspector-heading">
-              <div>
-                <p className="eyebrow">GHI CHÚ THỦ CÔNG</p>
-                <h2>Ngữ cảnh</h2>
-              </div>
-              <button
-                aria-label="Đóng ngăn ngữ cảnh"
-                className="icon-button inspector-close"
-                onClick={() => setContextOpen(false)}
-                type="button"
-              ><Icon name="close" /></button>
-            </div>
-            <div className="context-tabs" role="tablist" aria-label="Phạm vi ngữ cảnh">
-              {[
-                ["book", "Toàn sách"],
-                ["chapter", "Chương này"],
-                ["preview", "Xem trước"],
-                ["saved", "Đã lưu"],
-              ].map(([tab, label]) => (
-                <button
-                  aria-controls="context-panel"
-                  aria-selected={contextTab === tab}
-                  className={`context-tab ${contextTab === tab ? "active" : ""}`}
-                  id={`context-tab-${tab}`}
-                  key={tab}
-                  onClick={() => setContextTab(tab)}
-                  role="tab"
-                  type="button"
-                >{label}</button>
-              ))}
-            </div>
+          {view === "library" && (
+            <LibraryView
+              apiBase={API_BASE}
+              books={books}
+              displayName={activeDisplayName}
+              exportUrl={exportUrl}
+              libraryConsistency={libraryConsistency}
+              loadingBooks={loadingBooks}
+              onAddChapterToBook={openAddChapterForBook}
+              onCreateNew={() => navigateTo("new")}
+              onDeleteBook={handleDeleteBook}
+              onDeleteBookCover={handleDeleteBookCover}
+              onOpenContext={openProjectInContext}
+              onOpenProject={openProjectInEditor}
+              onOpenReader={(bookId) => openProjectInReader(bookId, "library")}
+              onUpdateBook={handleUpdateBook}
+              onUploadBookCover={handleUploadBookCover}
+            />
+          )}
 
-            <div
-              aria-labelledby={`context-tab-${contextTab}`}
-              className="inspector-content"
-              id="context-panel"
-              role="tabpanel"
-              tabIndex={0}
-            >
-              {contextExtraction && (
-                <section className="preview-scope context-extraction-preview">
-                  <div className="saved-context-actions">
-                    <div>
-                      <p className="eyebrow">AI CONTEXT SCAN</p>
-                      <h3>Xem trước ngữ cảnh</h3>
-                    </div>
-                    <span className="save-notice">Chờ duyệt trước khi áp dụng</span>
-                  </div>
-                  <p className="extraction-pending-note">
-                    Các gợi ý chưa được lưu. Xem và chọn riêng từng mục muốn đưa vào ngữ cảnh sách.
-                  </p>
-                  <div className="extraction-controls">
-                    <button className="secondary-button" onClick={() => selectAllExtractedContextItems(true)} type="button">
-                      Chọn tất cả
-                    </button>
-                    <button className="secondary-button" onClick={() => selectAllExtractedContextItems(false)} type="button">
-                      Bỏ chọn tất cả
-                    </button>
-                  </div>
-                  <div className="extraction-groups">
-                    {!EXTRACTION_FIELDS.some(({ key }) => (contextExtraction[key] ?? []).length > 0) && (
-                      <p className="empty-note">AI không đề xuất mục ngữ cảnh nào cho chương này.</p>
-                    )}
-                    {EXTRACTION_FIELDS.map(({ key, label }) => {
-                      const entries = contextExtraction[key] ?? [];
-                      if (!entries.length) return null;
-                      return (
-                        <section className="extraction-group" key={key}>
-                          <h4>{label}</h4>
-                          <div className="extraction-items">
-                            {entries.map((entry, index) => {
-                              const checkboxId = `extraction-${key}-${index}`;
-                              return (
-                                <div className="extraction-item" key={checkboxId}>
-                                  <input
-                                    checked={Boolean(selectedExtractionItems[key]?.[index])}
-                                    id={checkboxId}
-                                    onChange={() => toggleExtractedContextItem(key, index)}
-                                    type="checkbox"
-                                  />
-                                  <label htmlFor={checkboxId}>
-                                    Áp dụng mục {index + 1}
-                                  </label>
-                                  <textarea
-                                    aria-label={`${label}, mục ${index + 1}`}
-                                    onChange={(event) => changeExtractedContextItem(key, index, event.target.value)}
-                                    rows={2}
-                                    value={entry}
-                                  />
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </section>
-                      );
-                    })}
-                  </div>
-                  <div className="saved-context-actions">
-                    <button className="primary-button" disabled={!hasSelectedExtractionItems || savingBookContext} onClick={saveExtractedContext} type="button">
-                      Áp dụng mục đã chọn vào ngữ cảnh sách
-                    </button>
-                    <button className="secondary-button" onClick={dismissContextExtraction} type="button">
-                      Bỏ qua
-                    </button>
-                  </div>
-                </section>
-              )}
-              {contextTab === "book" && (
-                <form className="context-form" onSubmit={saveBookContext}>
-                  <p className="scope-description">
-                    Ghi chú áp dụng cho mọi chương trong <strong>{selectedBook.title}</strong>.
-                  </p>
-                  <fieldset disabled={loadingBookContext}>
-                    <ContextFields
-                      onChange={changeBookContext}
-                      prefix="book-context"
-                      value={bookContextFields}
-                    />
-                  </fieldset>
-                  <CharacterCounter label="Ngữ cảnh sách" value={bookContextNotesToSave} />
-                  {bookContextOverLimit && (
-                    <p className="field-warning" role="alert">
-                      Rút ngắn ghi chú để nằm trong giới hạn. Nội dung sẽ không bị cắt tự động.
-                    </p>
-                  )}
-                  {loadingBookContext && <p className="inline-status">Đang tải ghi chú sách…</p>}
-                  <div className="form-actions">
-                    <span className="save-notice" role="status">{bookContextNotice}</span>
-                    <button
-                      className="primary-button"
-                      disabled={
-                        savingBookContext ||
-                        loadingBookContext ||
-                        bookContextOverLimit ||
-                        !bookContextNotesDraft.trim()
-                      }
-                      type="submit"
-                    >{savingBookContext ? "Đang lưu…" : "Lưu ghi chú sách"}</button>
-                  </div>
-                </form>
-              )}
+          {view === "new" && (
+            <NewProjectView
+              books={books}
+              creating={creating}
+              defaultGenre={preferences.defaultGenre}
+              initialTargetBookId={newProjectTargetBookId}
+              onBackToLibrary={() => navigateTo("library")}
+              onSubmitNewProject={handleSubmitNewProject}
+            />
+          )}
 
-              {contextTab === "chapter" && (
-                selectedChapter ? (
-                  <form className="context-form" onSubmit={saveContext}>
-                    <p className="scope-description">
-                      Ghi chú riêng cho <strong>{selectedChapter.title}</strong>. Ghi chú này được ưu tiên khi xung đột rõ ràng với ghi chú sách.
-                    </p>
-                    <ContextFields
-                      onChange={(key, value) => changeContext(key, value)}
-                      prefix={`chapter-${selectedChapter.id}`}
-                      value={contextFields}
-                    />
-                    <CharacterCounter label="Ngữ cảnh chương" value={chapterContextNotesToSave} />
-                    {chapterContextOverLimit && (
-                      <p className="field-warning" role="alert">
-                        Rút ngắn ghi chú để nằm trong giới hạn. Nội dung sẽ không bị cắt tự động.
-                      </p>
-                    )}
-                    <div className="form-actions">
-                      <span className="save-notice" role="status">{contextNotice}</span>
-                      <button
-                        className="primary-button"
-                        disabled={
-                          savingContext ||
-                          chapterContextOverLimit ||
-                          !chapterContextNotesDraft.trim()
-                        }
-                        type="submit"
-                      >{savingContext ? "Đang lưu…" : "Lưu ghi chú chương"}</button>
-                    </div>
-                  </form>
-                ) : (
-                  <p className="empty-note">Chọn một chương để chỉnh sửa ghi chú riêng.</p>
-                )
-              )}
+          {view === "editor" && (
+            <>
+              <EditorView
+                activeMetrics={activeMetrics}
+                autoSaving={autoSaving}
+                book={selectedBook}
+                chapter={selectedChapter}
+                chapterConsistency={chapterConsistency}
+                chapterContextDraft={chapterContextDraft}
+                chapterIndex={selectedChapterIndex}
+                chapters={chapters}
+                exportUrl={exportUrl}
+                extractingContext={extractingContext}
+                glossaryChangedSinceTranslate={glossaryChangedSinceTranslate}
+                lastAutoSavedAt={lastAutoSavedAt}
+                liveTranslation={liveTranslation}
+                onAddChapter={() =>
+                  selectedBook && openAddChapterForBook(selectedBook.id)
+                }
+                onBackToLibrary={() => navigateTo("library")}
+                onCancelTranslate={() => {
+                  setLiveTranslation("");
+                  controllerRef.current?.abort();
+                }}
+                onChapterContextDraftChange={setChapterContextDraft}
+                onDeleteChapter={handleDeleteChapter}
+                onExtractContext={(ch) =>
+                  extractSingleChapterContext(selectedBookId, ch)
+                }
+                onOpenContextVault={() => navigateTo("context")}
+                onOpenHistory={handleOpenHistory}
+                onOpenReader={() => {
+                  if (selectedBook) openProjectInReader(selectedBook.id, "editor");
+                }}
+                onOverwriteConflict={() =>
+                  handleSaveTranslation({ forceOverwrite: true })
+                }
+                onReloadLatestChapter={handleReloadLatestChapter}
+                onSaveChapterNotes={handleSaveChapterNotes}
+                onSaveTranslation={() => handleSaveTranslation()}
+                onSelectChapter={(chId) => {
+                  if (confirmLeaveDirty()) setSelectedChapterId(String(chId));
+                }}
+                onTranslateChapter={handleTranslateChapter}
+                onTranslationDraftChange={setTranslationDraft}
+                parsedGlossary={parsedGlossary}
+                savingChapterContext={savingChapterContext}
+                savingTranslation={savingTranslation}
+                streamStatus={streamStatus}
+                translating={translating}
+                translationDirty={translationDirty}
+                translationDraft={translationDraft}
+                versionConflict={versionConflict}
+              />
+              <VersionHistoryDrawer
+                chapter={selectedChapter}
+                loading={loadingVersions}
+                loadingDetail={loadingVersionDetail}
+                onClose={() => setHistoryOpen(false)}
+                onRefresh={() =>
+                  selectedBookId &&
+                  selectedChapter &&
+                  loadVersionList(selectedBookId, selectedChapter.id)
+                }
+                onRestoreVersion={handleRestoreVersion}
+                onSelectVersion={handleSelectVersion}
+                open={historyOpen}
+                restoring={restoringVersion}
+                selectedVersion={selectedVersion}
+                translating={translating}
+                versions={versionsList}
+              />
+            </>
+          )}
 
-              {contextTab === "preview" && (
-                <div className="effective-context">
-                  <p className="scope-description">
-                    Hai phạm vi được gửi cùng yêu cầu dịch. Ghi chú chương ưu tiên khi có mâu thuẫn rõ ràng.
-                  </p>
-                  <section className="preview-scope">
-                    <h3>Ngữ cảnh tổng hợp gửi đi</h3>
-                    <pre>{effectiveContextPreview || "Chưa có ghi chú ngữ cảnh."}</pre>
-                  </section>
-                  <CharacterCounter label="Toàn sách" value={bookContextNotesToSave} />
-                  <CharacterCounter
-                    label={selectedChapter ? `Chương ${selectedChapter.chapter_number}` : "Chương"}
-                    value={chapterContextNotesToSave}
-                  />
-                  <p className="preview-note">
-                    Bản xem trước phản ánh nội dung đang soạn; hãy lưu ghi chú trước khi dịch để dùng chúng trong yêu cầu.
-                  </p>
-                </div>
-              )}
+          {view === "context" && (
+            <ContextVaultView
+              book={selectedBook}
+              books={books}
+              chapters={chapters}
+              contextExtraction={contextExtraction}
+              extractionApplyScope={extractionApplyScope}
+              extractionDuplicates={extractionDuplicates}
+              extractionMeta={extractionMeta}
+              extractionScopeChapterId={extractionScopeChapterId}
+              extraNotesDraft={extraNotesDraft}
+              extractingContext={extractingContext}
+              onAddCharacter={handleAddCharacter}
+              onAddExtractionTerm={handleAddExtractionTerm}
+              onAddPronoun={handleAddPronoun}
+              onAddTerm={handleAddTerm}
+              onApplyExtracted={handleApplyExtracted}
+              onCancelScan={handleCancelScan}
+              onDismissExtracted={() => {
+                setContextExtraction(null);
+                setExtractionMeta(null);
+                setExtractionDuplicates({});
+              }}
+              onExtractionApplyScopeChange={setExtractionApplyScope}
+              onExtraNotesChange={setExtraNotesDraft}
+              onGoToNewProject={() => navigateTo("new")}
+              onRemoveRow={handleRemoveGlossaryRow}
+              onSaveChapterContextById={handleSaveChapterContextById}
+              onSaveExtraNotes={handleSaveExtraNotes}
+              onScanFullBook={handleScanFullBook}
+              onSelectBook={(bookId) => {
+                setSelectedBookId(String(bookId));
+                setSelectedChapterId("");
+              }}
+              onSetExtractionSectionAll={handleSetExtractionSectionAll}
+              onToggleExtractionItem={(key, idx) =>
+                setSelectedExtractionItems((prev) => ({
+                  ...prev,
+                  [key]: prev[key].map((v, i) => (i === idx ? !v : v)),
+                }))
+              }
+              onUpdateCharacter={handleUpdateCharacter}
+              onUpdateExtractionTerm={handleUpdateExtractionTerm}
+              onUpdateExtractionTermCategory={handleUpdateExtractionTermCategory}
+              onUpdatePronoun={handleUpdatePronoun}
+              onUpdateTerm={handleUpdateTerm}
+              onUpdateTermCategory={handleUpdateTermCategory}
+              onUpsertBookPronoun={handleUpsertBookPronoun}
+              onUpsertChapterPronoun={handleUpsertChapterPronoun}
+              parsedGlossary={parsedGlossary}
+              savedBookContextNotes={savedBookContextNotes}
+              savingGlossary={savingGlossary}
+              scanProgress={scanProgress}
+              selectedExtractionItems={selectedExtractionItems}
+            />
+          )}
 
-              {contextTab === "saved" && (
-                <div className="saved-context">
-                  <p className="scope-description">
-                    Ghi chú hiện được lưu trong cơ sở dữ liệu. Chỉnh sửa thay thế nội dung đã lưu; ghi chú mới ở các tab khác sẽ được nối thêm.
-                  </p>
-                  <section className="saved-context-scope">
-                    <h3>Toàn sách · {selectedBook.title}</h3>
-                    {savedBookContextEdit === null ? (
-                      <>
-                        <pre>{savedBookContextNotes || "Chưa có ghi chú sách đã lưu."}</pre>
-                        <div className="saved-context-actions">
-                          <button
-                            className="secondary-button"
-                            disabled={!savedBookContextNotes.trim()}
-                            onClick={() => setSavedBookContextEdit(savedBookContextNotes)}
-                            type="button"
-                          >Chỉnh sửa</button>
-                          <button
-                            className="cancel-button"
-                            disabled={!savedBookContextNotes.trim() || savingBookContext}
-                            onClick={deleteSavedBookContext}
-                            type="button"
-                          >Xóa ghi chú</button>
-                        </div>
-                      </>
-                    ) : (
-                      <form onSubmit={saveSavedBookContext}>
-                        <label className="field-block" htmlFor="saved-book-context-edit">
-                          <span>Chỉnh sửa ghi chú toàn sách</span>
-                          <textarea
-                            id="saved-book-context-edit"
-                            onChange={(event) => setSavedBookContextEdit(event.target.value)}
-                            rows={8}
-                            value={savedBookContextEdit}
-                          />
-                        </label>
-                        <CharacterCounter label="Ghi chú sách" value={savedBookContextEdit} />
-                        <div className="saved-context-actions">
-                          <button
-                            className="primary-button"
-                            disabled={savingBookContext || savedBookContextEdit.length > CONTEXT_LIMIT}
-                            type="submit"
-                          >Lưu thay đổi</button>
-                          <button
-                            className="secondary-button"
-                            onClick={() => setSavedBookContextEdit(null)}
-                            type="button"
-                          >Hủy</button>
-                        </div>
-                      </form>
-                    )}
-                    {bookContextNotice && <p className="save-notice" role="status">{bookContextNotice}</p>}
-                  </section>
+          {view === "settings" && (
+            <SettingsView
+              apiBase={API_BASE}
+              authState={authState}
+              healthStatus={healthStatus}
+              onChangePassword={handleChangePassword}
+              onDeleteAvatar={handleDeleteAvatar}
+              onLogout={handleLogout}
+              onRecheckHealth={checkHealthAndBooks}
+              onSetupAccount={handleSetupAccount}
+              onUpdateDisplayName={handleUpdateDisplayName}
+              onUpdatePreferences={updatePreferences}
+              onUploadAvatar={handleUploadAvatar}
+              preferences={preferences}
+              runtimeModel={runtimeModel}
+              runtimeProvider={runtimeProvider}
+            />
+          )}
+        </main>
+      </div>
 
-                  <section className="saved-context-scope">
-                    <h3>Chương này · {selectedChapter?.title ?? "Chưa chọn chương"}</h3>
-                    {!selectedChapter ? (
-                      <p className="empty-note">Chọn chương để xem ghi chú đã lưu.</p>
-                    ) : savedChapterContextEdit === null ? (
-                      <>
-                        <pre>{selectedChapter.context_notes || "Chưa có ghi chú chương đã lưu."}</pre>
-                        <div className="saved-context-actions">
-                          <button
-                            className="secondary-button"
-                            disabled={!selectedChapter.context_notes?.trim()}
-                            onClick={() => setSavedChapterContextEdit(selectedChapter.context_notes)}
-                            type="button"
-                          >Chỉnh sửa</button>
-                          <button
-                            className="cancel-button"
-                            disabled={!selectedChapter.context_notes?.trim() || savingContext}
-                            onClick={deleteSavedChapterContext}
-                            type="button"
-                          >Xóa ghi chú</button>
-                        </div>
-                      </>
-                    ) : (
-                      <form onSubmit={saveSavedChapterContext}>
-                        <label className="field-block" htmlFor="saved-chapter-context-edit">
-                          <span>Chỉnh sửa ghi chú chương</span>
-                          <textarea
-                            id="saved-chapter-context-edit"
-                            onChange={(event) => setSavedChapterContextEdit(event.target.value)}
-                            rows={8}
-                            value={savedChapterContextEdit}
-                          />
-                        </label>
-                        <CharacterCounter label="Ghi chú chương" value={savedChapterContextEdit} />
-                        <div className="saved-context-actions">
-                          <button
-                            className="primary-button"
-                            disabled={savingContext || savedChapterContextEdit.length > CONTEXT_LIMIT}
-                            type="submit"
-                          >Lưu thay đổi</button>
-                          <button
-                            className="secondary-button"
-                            onClick={() => setSavedChapterContextEdit(null)}
-                            type="button"
-                          >Hủy</button>
-                        </div>
-                      </form>
-                    )}
-                    {contextNotice && <p className="save-notice" role="status">{contextNotice}</p>}
-                  </section>
-                </div>
-              )}
-            </div>
-          </aside>
-        )}
-      </main>
-
-      <footer className="app-footer">
-        <span>NovelTrans · Dịch tại máy</span>
-        <span>Bạn biên tập · Ollama hỗ trợ dịch</span>
-      </footer>
+      {toast && (
+        <div className="nt-toast" role="status" aria-live="polite">
+          <Icon name="check" size={14} /> {toast}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,10 +1,12 @@
-# Project state
-- Phase 0–3 COMPLETE: shared prompt (`backend/app/services/context.py`), `novel-translation-v13` active in runtime `translation.py`, eval script, 200-sample official held-out test (`data/eval/test_pairs_{tagged,untagged}.jsonl`) + 2 chapters, and 720 train / 70 val dataset (`data/train/phase4/`, 0 leakage).
-- Disk cleanup COMPLETE (non-destructive): obsolete files moved to `C:\Users\ACER\Downloads\_noveltrans_cleanup_2026-12-30\`; official v1 GGUF organized in `C:\Users\ACER\Downloads\noveltrans_official_model\`; `E:` freed from 1.32 GB → 3.22 GB.
-- Phase 5 (LoRA v1) evaluated on 200-sample official test (apples-to-apples rescored):
-  - Tagged: addr 53.3% → **95.4%**, addr-pair flip 5.0% → **83.3%** (`p=1.4e-14`), `tag_echo` 57.5% → **0.0%**, failures 2 → **0**; BUT term dropped 95.0% → **76.2%** (term-pair flip 90.0% → 65.0%) due to catastrophic forgetting on short narration (`lr=2e-4, r=16` on all 7 linear layers + 2-GPU DataParallel on Kaggle T4 x2).
-  - Untagged: addr 56.7% → **94.2%**, addr-pair flip 16.7% → **78.3%** (`p=7.8e-10`); term 95.0% → **76.2%**.
-- Phase 4 v2 notebook READY (`training/phase4_qlora_colab.ipynb`):
-  - Pins single GPU (`CUDA_VISIBLE_DEVICES=0`), attention-only LoRA (`q,k,v,o`), `r=8, alpha=16, dropout=0.1, lr=5e-5, epochs=3`, evaluates every 0.25 epoch, auto `bf16` on L4/A100, RAM-safe `fp32/bf16` merge, canary check for narration + dialogue, outputs `Qwen2.5-3B-Instruct-v2.Q4_K_M.gguf` (keeps v1 intact for 3-way Chapter 5 comparison).
-- Decisions: never use `pip install -e`; never tune train data on held-out test errors; preserve manual-edit CAS guard.
-- Next: push & run LoRA v2 on Colab Pro / Kaggle, evaluate `noveltrans-ft-v2:q4_k_m` on 200-sample test + 2 chapters, verify backend pytest + switch `.env` for Web demo.
+# Project state (FINAL — ready for thesis report)
+- **Model chính thức cuối cùng:** `noveltrans-sailor2-8b-v2:q5_k_m` (**`sail/Sailor2-8B-Chat`**, Apache 2.0, QLoRA `r=16, alpha=32`, Attention-only `q,k,v,o`, `lr=3e-5`, `neftune=5.0`, `MAX_SEQ_LEN=2048`, `Q5_K_M` ~6.1 GB) — lưu tại `C:\NovelTrans\models\sailor2_8b_v2\`.
+- **Dữ liệu sạch & đóng băng:** `data/train/train_v2.jsonl` (1,000 mẫu: 500 `classic_fantasy` / 500 `modern_scifi`), `data/train/val_v2.jsonl` (94 mẫu), `data/train/phase4_v2/`; bản v1 (`720/70`, `phase4/`) được giữ nguyên đối chứng; `data/eval/` gồm `test_pairs_untagged.jsonl` (200), `test_pairs_tagged.jsonl` (200), `test_chapters.jsonl` (20 chunk), `baseline30.jsonl` (30).
+- **Kết quả chính thức (single source of truth):** `experiments/frozen_test/THESIS_FINAL_METRICS.md`.
+  - **400 mẫu đóng băng (`Untagged` & `Tagged`):** `Sailor2-8B v2` đạt **100.0% thuật ngữ**, **98.8% xưng hô**, **98.0% đảo cặp (Pair Flip)** ở cả hai chế độ; **0%** `tag_echo`, `cjk`, `untranslated_english`, `noise_insertion`, `failures`.
+  - **20 chunk chương dài (`test_chapters.jsonl`):** khớp số dòng nhảy từ **13/20 (65%)** (v1) → **19/20 (95%)** (v2); `mean_abs_line_diff` giảm **8×** (`0.40 → 0.05`); `min_len_ratio` `0.706 → 0.828`; `0/20` rớt tiếng Anh thực tế.
+  - **Thực chiến `Silver Palace` Ch.1 (pipeline web `novel-translation-v13`):** **77/77 đoạn khớp 1-1**, `len_ratio=1.000`, `0` lỗi CJK/tag/đánh số/tiếng Anh (`experiments/frozen_test/silver_palace_ch1_v2.txt`).
+- **Web Workspace hoàn chỉnh (FastAPI/SQLite + React/Vite):** 7 màn hình modular theo Figma (`Landing`, `Library`, `NewProject`, `Editor`, `ContextVault`, `Reader`, `Settings` + `Login`), quét ngữ cảnh hybrid (`gemini-3.5-flash-lite` + fallback Ollama), tủ thuật ngữ 6 nhóm + **Đồ thị nhân xưng SVG tương tác theo chương**, lịch sử phiên bản + auto-save khóa lạc quan, kiểm tra nhất quán, ảnh bìa + tác giả, tài khoản local đơn (`scrypt` + HttpOnly cookie).
+- **Dọn dẹp dữ liệu:** Đã cách ly an toàn 91 file trùng/trung gian/đời cũ (5.32 MB) sang `C:\NovelTrans\cleanup_backup\final_cleanup_2027-01-01\` (kèm `MANIFEST.txt`).
+- **Quyết định & lưu ý báo cáo:** Ghi rõ rủi ro giấy phép nghiên cứu của `Qwen2.5-3B` (lý do chuyển hẳn sang `Sailor2-8B-Chat` Apache 2.0) và 4 hạn chế nhỏ thực tế trên `Silver Palace` Ch.1 (xem `THESIS_FINAL_METRICS.md`).
+- **Kiểm chứng:** `backend/tests` **129/129 pass**, `experiments/baseline` pass, `frontend` build sạch 0 lỗi.
+- **Trạng thái:** Sẵn sàng viết báo cáo khóa luận & demo bảo vệ.

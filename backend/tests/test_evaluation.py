@@ -130,7 +130,7 @@ def test_english_detector_ignores_vietnamese_ascii_and_names():
     from pathlib import Path
     import json
 
-    fixture_path = Path(__file__).resolve().parents[2] / "experiments" / "runs" / "baseline30.jsonl"
+    fixture_path = Path(__file__).resolve().parents[2] / "experiments" / "frozen" / "baseline30.jsonl"
     reports = {
         item["id"]: item
         for item in map(json.loads, fixture_path.read_text(encoding="utf-8").splitlines())

@@ -1,0 +1,18 @@
+{
+  "model": "qwen2.5:3b-instruct",
+  "samples": 200,
+  "failures": 4,
+  "failure_rate": 0.02,
+  "term_accuracy": 0.9375,
+  "address_accuracy": 0.5333333333333333,
+  "pair_flip": 0.46,
+  "pronoun_omission": 0.385,
+  "noise_insertion": 0.09,
+  "tag_echo": 0.0,
+  "untranslated_english": 0.015,
+  "non_latin_leakage": 0.045,
+  "context_card_copy": 0.02,
+  "cjk_leakage": 0.045,
+  "sentence_count_mismatch": 0.06,
+  "human_flagged": 90
+}

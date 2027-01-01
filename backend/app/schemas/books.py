@@ -14,6 +14,7 @@ BookGenre = Literal[
 
 class BookCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=300)
+    author: str = Field(default="", max_length=200)
     genre: BookGenre = "general"
 
     @field_validator("title")
@@ -22,6 +23,23 @@ class BookCreate(BaseModel):
         if not value.strip():
             raise ValueError("title must not be blank")
         return value
+
+
+class BookUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    author: str | None = Field(default=None, max_length=200)
+    genre: BookGenre | None = None
+
+    @field_validator("title")
+    @classmethod
+    def optional_title_must_not_be_blank(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("title must not be blank")
+        return value
+
+
+class ImageDataUrlRequest(BaseModel):
+    data_url: str = Field(..., min_length=1)
 
 
 class BookContextUpdate(BaseModel):
@@ -36,9 +54,12 @@ class BookContextResponse(BaseModel):
 class BookResponse(BaseModel):
     id: int
     title: str
+    author: str = ""
+    cover_url: str | None = None
     genre: BookGenre = "general"
     created_at: str
     chapter_count: int = 0
+    completed_chapter_count: int = 0
     last_updated_at: str | None = None
     translation_status: str = "empty"
 
@@ -71,10 +92,14 @@ class ContextExtractionResponse(BaseModel):
     relationships: list[str]
     pronouns: list[str]
     glossary: list[str]
+    extractor: str | None = None
+    elapsed_ms: int | None = None
 
 
 class BookChapterTranslationUpdate(BaseModel):
     translated_text: str = Field(..., min_length=1)
+    autosave: bool = False
+    expected_text_version: int | None = Field(default=None, ge=0)
 
     @field_validator("translated_text")
     @classmethod
@@ -82,6 +107,25 @@ class BookChapterTranslationUpdate(BaseModel):
         if not value.strip():
             raise ValueError("translated_text must not be blank")
         return value
+
+
+class ChapterVersionRestoreRequest(BaseModel):
+    expected_text_version: int | None = Field(default=None, ge=0)
+
+
+class ChapterVersionSummary(BaseModel):
+    id: int
+    chapter_id: int
+    source: str
+    model_id: str | None = None
+    prompt_version: str | None = None
+    char_count: int
+    preview: str
+    created_at: str | None = None
+
+
+class ChapterVersionDetail(ChapterVersionSummary):
+    translated_text: str
 
 
 class BookChapterResponse(BaseModel):
@@ -92,6 +136,7 @@ class BookChapterResponse(BaseModel):
     source_text: str
     context_notes: str
     translated_text: str | None
+    text_version: int = 0
     translation_status: str
     model_id: str | None
     prompt_version: str | None

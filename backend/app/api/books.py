@@ -21,7 +21,16 @@ from app.schemas.books import (
     BookChapterTranslationUpdate,
     BookCreate,
     BookResponse,
+    BookUpdate,
+    ChapterVersionDetail,
+    ChapterVersionRestoreRequest,
+    ChapterVersionSummary,
+    ImageDataUrlRequest,
 )
+from app.services.consistency import audit_book
+from app.services.extraction import extract_chapter_context_fast
+from app.services.images import ImageTooLargeError, decode_image_data_url
+from app.services.versions import record_version
 from app.services.translation import (
     PROMPT_VERSION,
     TranslationService,
@@ -31,6 +40,8 @@ from app.services.translation import (
 from app.services.context import ContextLimitExceeded
 from app.services.translation_provider import (
     LocalModelUnavailable,
+    OllamaTranslationProvider,
+    OpenAICompatibleTranslationProvider,
     TranslationProviderError,
 )
 
@@ -41,43 +52,216 @@ def get_translation_service() -> TranslationService:
     return TranslationService()
 
 
+def _book_row_to_response(row: sqlite3.Row) -> dict:
+    data = dict(row)
+    cover_updated_at = data.pop("cover_updated_at", None)
+    data["author"] = data.get("author") or ""
+    data["cover_url"] = (
+        f"/books/{data['id']}/cover?v={quote(str(cover_updated_at), safe='')}"
+        if cover_updated_at
+        else None
+    )
+    return data
+
+
+_BOOK_SUMMARY_SELECT = """
+    SELECT
+        b.*,
+        MAX(bc.updated_at) AS cover_updated_at,
+        COUNT(c.id) AS chapter_count,
+        COALESCE(
+            SUM(CASE WHEN c.translation_status = 'completed' THEN 1 ELSE 0 END),
+            0
+        ) AS completed_chapter_count,
+        MAX(c.updated_at) AS last_updated_at,
+        CASE
+            WHEN COUNT(c.id) = 0 THEN 'empty'
+            WHEN SUM(CASE WHEN c.translation_status = 'completed' THEN 1 ELSE 0 END)
+                = COUNT(c.id) THEN 'completed'
+            WHEN SUM(CASE WHEN c.translation_status = 'completed' THEN 1 ELSE 0 END) > 0
+                THEN 'in_progress'
+            ELSE 'untranslated'
+        END AS translation_status
+    FROM books AS b
+    LEFT JOIN book_chapters AS c ON c.book_id = b.id
+    LEFT JOIN book_covers AS bc ON bc.book_id = b.id
+"""
+
+
+def _fetch_book_summary(db: sqlite3.Connection, book_id: int) -> dict | None:
+    row = db.execute(
+        f"{_BOOK_SUMMARY_SELECT} WHERE b.id = ? GROUP BY b.id",
+        (book_id,),
+    ).fetchone()
+    return _book_row_to_response(row) if row is not None else None
+
+
 @router.post("", response_model=BookResponse, status_code=status.HTTP_201_CREATED)
 def create_book(
     payload: BookCreate,
     db: Annotated[sqlite3.Connection, Depends(get_db)],
 ):
     cursor = db.execute(
-        "INSERT INTO books (title, genre) VALUES (?, ?)",
-        (payload.title.strip(), payload.genre),
+        "INSERT INTO books (title, author, genre) VALUES (?, ?, ?)",
+        (payload.title.strip(), payload.author.strip(), payload.genre),
     )
     db.commit()
-    row = db.execute("SELECT * FROM books WHERE id = ?", (cursor.lastrowid,)).fetchone()
-    return dict(row)
+    return _fetch_book_summary(db, int(cursor.lastrowid))
 
 
 @router.get("", response_model=list[BookResponse])
 def list_books(db: Annotated[sqlite3.Connection, Depends(get_db)]):
     rows = db.execute(
-        """
-        SELECT
-            b.*,
-            COUNT(c.id) AS chapter_count,
-            MAX(c.updated_at) AS last_updated_at,
-            CASE
-                WHEN COUNT(c.id) = 0 THEN 'empty'
-                WHEN SUM(CASE WHEN c.translation_status = 'completed' THEN 1 ELSE 0 END)
-                    = COUNT(c.id) THEN 'completed'
-                WHEN SUM(CASE WHEN c.translation_status = 'completed' THEN 1 ELSE 0 END) > 0
-                    THEN 'in_progress'
-                ELSE 'untranslated'
-            END AS translation_status
-        FROM books AS b
-        LEFT JOIN book_chapters AS c ON c.book_id = b.id
+        f"""
+        {_BOOK_SUMMARY_SELECT}
         GROUP BY b.id
         ORDER BY COALESCE(MAX(c.updated_at), b.created_at) DESC, b.id DESC
         """
     ).fetchall()
-    return [dict(row) for row in rows]
+    return [_book_row_to_response(row) for row in rows]
+
+
+@router.patch("/{book_id}", response_model=BookResponse)
+def update_book(
+    book_id: int,
+    payload: BookUpdate,
+    db: Annotated[sqlite3.Connection, Depends(get_db)],
+):
+    existing = db.execute(
+        "SELECT title, author, genre FROM books WHERE id = ?",
+        (book_id,),
+    ).fetchone()
+    if existing is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Book not found",
+        )
+    title = payload.title.strip() if payload.title is not None else existing["title"]
+    author = (
+        payload.author.strip() if payload.author is not None else existing["author"]
+    )
+    genre = payload.genre if payload.genre is not None else existing["genre"]
+    db.execute(
+        "UPDATE books SET title = ?, author = ?, genre = ? WHERE id = ?",
+        (title, author, genre, book_id),
+    )
+    db.commit()
+    return _fetch_book_summary(db, book_id)
+
+
+@router.put("/{book_id}/cover", response_model=BookResponse)
+def upload_book_cover(
+    book_id: int,
+    payload: ImageDataUrlRequest,
+    db: Annotated[sqlite3.Connection, Depends(get_db)],
+):
+    if db.execute("SELECT 1 FROM books WHERE id = ?", (book_id,)).fetchone() is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Book not found",
+        )
+    try:
+        mime, data = decode_image_data_url(payload.data_url)
+    except ImageTooLargeError as error:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=str(error),
+        ) from error
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(error),
+        ) from error
+
+    db.execute(
+        """
+        INSERT INTO book_covers (book_id, mime, data, updated_at)
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(book_id) DO UPDATE SET
+            mime = excluded.mime,
+            data = excluded.data,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (book_id, mime, sqlite3.Binary(data)),
+    )
+    db.commit()
+    return _fetch_book_summary(db, book_id)
+
+
+@router.delete("/{book_id}/cover", status_code=status.HTTP_204_NO_CONTENT)
+def delete_book_cover(
+    book_id: int,
+    db: Annotated[sqlite3.Connection, Depends(get_db)],
+):
+    if db.execute("SELECT 1 FROM books WHERE id = ?", (book_id,)).fetchone() is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Book not found",
+        )
+    db.execute("DELETE FROM book_covers WHERE book_id = ?", (book_id,))
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{book_id}/cover")
+def get_book_cover(
+    book_id: int,
+    db: Annotated[sqlite3.Connection, Depends(get_db)],
+):
+    row = db.execute(
+        "SELECT mime, data FROM book_covers WHERE book_id = ?",
+        (book_id,),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Cover not found",
+        )
+    return Response(
+        content=bytes(row["data"]),
+        media_type=row["mime"],
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
+
+
+@router.get("/{book_id}/consistency")
+def get_book_consistency(
+    book_id: int,
+    db: Annotated[sqlite3.Connection, Depends(get_db)],
+):
+    report = audit_book(db, book_id)
+    if report is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Book not found",
+        )
+    return report
+
+
+@router.delete("/{book_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_book(
+    book_id: int,
+    db: Annotated[sqlite3.Connection, Depends(get_db)],
+):
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        if db.execute("SELECT 1 FROM books WHERE id = ?", (book_id,)).fetchone() is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Book not found",
+            )
+        db.execute("DELETE FROM chapter_versions WHERE book_id = ?", (book_id,))
+        db.execute("DELETE FROM book_covers WHERE book_id = ?", (book_id,))
+        db.execute("DELETE FROM book_chapters WHERE book_id = ?", (book_id,))
+        db.execute("DELETE FROM books WHERE id = ?", (book_id,))
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/{book_id}/context", response_model=BookContextResponse)
@@ -214,7 +398,7 @@ def extract_book_chapter_context(
 ):
     row = db.execute(
         """
-        SELECT c.source_text, b.context_notes AS book_context_notes
+        SELECT c.source_text, b.context_notes AS book_context_notes, b.genre
         FROM book_chapters AS c
         JOIN books AS b ON b.id = c.book_id
         WHERE c.id = ? AND c.book_id = ?
@@ -231,9 +415,20 @@ def extract_book_chapter_context(
         if payload.source_text and payload.source_text.strip()
         else row["source_text"]
     )
+    existing_ctx = {"context_notes": row["book_context_notes"] or ""}
+    if isinstance(
+        service.provider,
+        (OllamaTranslationProvider, OpenAICompatibleTranslationProvider),
+    ):
+        return extract_chapter_context_fast(
+            source_text,
+            existing_ctx,
+            fallback_provider=service.provider,
+            genre=row["genre"] or "general",
+        )
     return extract_chapter_context(
         source_text,
-        {"context_notes": row["book_context_notes"] or ""},
+        existing_ctx,
         provider=service.provider,
     )
 
@@ -263,6 +458,10 @@ def delete_book_chapter(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Chapter not found in this book",
             )
+        db.execute(
+            "DELETE FROM chapter_versions WHERE chapter_id = ? AND book_id = ?",
+            (chapter_id, book_id),
+        )
         db.execute(
             "DELETE FROM book_chapters WHERE id = ? AND book_id = ?",
             (chapter_id, book_id),
@@ -320,35 +519,229 @@ def update_book_chapter_translation(
     payload: BookChapterTranslationUpdate,
     db: Annotated[sqlite3.Connection, Depends(get_db)],
 ):
-    row = db.execute(
-        """
-        SELECT translated_text FROM book_chapters
-        WHERE id = ? AND book_id = ?
-        """,
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        row = db.execute(
+            """
+            SELECT translated_text, translation_status, text_version
+            FROM book_chapters
+            WHERE id = ? AND book_id = ?
+            """,
+            (chapter_id, book_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Chapter not found in this book",
+            )
+        if row["translated_text"] is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Translate this chapter before saving a manual edit.",
+            )
+        if payload.autosave and row["translation_status"] == "pending":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Đang dịch bằng AI — tạm dừng tự lưu.",
+            )
+        current_version = int(row["text_version"] or 0)
+        if (
+            payload.expected_text_version is not None
+            and payload.expected_text_version != current_version
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Bản dịch đã thay đổi ở nơi khác (phiên bản {current_version}). "
+                    "Tải lại trước khi lưu."
+                ),
+            )
+
+        db.execute(
+            """
+            UPDATE book_chapters
+            SET translated_text = ?, translation_status = 'completed',
+                text_version = text_version + 1,
+                last_error = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND book_id = ?
+            """,
+            (payload.translated_text, chapter_id, book_id),
+        )
+        record_version(
+            db,
+            chapter_id=chapter_id,
+            book_id=book_id,
+            translated_text=payload.translated_text,
+            source="autosave" if payload.autosave else "manual",
+        )
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+    updated = db.execute(
+        "SELECT * FROM book_chapters WHERE id = ? AND book_id = ?",
         (chapter_id, book_id),
     ).fetchone()
-    if row is None:
+    return dict(updated)
+
+
+def _version_summary(row: sqlite3.Row) -> dict:
+    text = row["translated_text"] or ""
+    return {
+        "id": row["id"],
+        "chapter_id": row["chapter_id"],
+        "source": row["source"],
+        "model_id": row["model_id"],
+        "prompt_version": row["prompt_version"],
+        "char_count": len(text),
+        "preview": text[:160],
+        "created_at": row["created_at"],
+    }
+
+
+@router.get(
+    "/{book_id}/chapters/{chapter_id}/versions",
+    response_model=list[ChapterVersionSummary],
+)
+def list_chapter_versions(
+    book_id: int,
+    chapter_id: int,
+    db: Annotated[sqlite3.Connection, Depends(get_db)],
+):
+    exists = db.execute(
+        "SELECT 1 FROM book_chapters WHERE id = ? AND book_id = ?",
+        (chapter_id, book_id),
+    ).fetchone()
+    if exists is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Chapter not found in this book",
         )
-    if row["translated_text"] is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Translate this chapter before saving a manual edit.",
-        )
-
-    db.execute(
+    rows = db.execute(
         """
-        UPDATE book_chapters
-        SET translated_text = ?, translation_status = 'completed',
-            last_error = NULL,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = ? AND book_id = ?
+        SELECT id, chapter_id, source, model_id, prompt_version, translated_text, created_at
+        FROM chapter_versions
+        WHERE chapter_id = ? AND book_id = ?
+        ORDER BY id DESC
         """,
-        (payload.translated_text, chapter_id, book_id),
-    )
-    db.commit()
+        (chapter_id, book_id),
+    ).fetchall()
+    return [_version_summary(row) for row in rows]
+
+
+@router.get(
+    "/{book_id}/chapters/{chapter_id}/versions/{version_id}",
+    response_model=ChapterVersionDetail,
+)
+def get_chapter_version(
+    book_id: int,
+    chapter_id: int,
+    version_id: int,
+    db: Annotated[sqlite3.Connection, Depends(get_db)],
+):
+    row = db.execute(
+        """
+        SELECT id, chapter_id, source, model_id, prompt_version, translated_text, created_at
+        FROM chapter_versions
+        WHERE id = ? AND chapter_id = ? AND book_id = ?
+        """,
+        (version_id, chapter_id, book_id),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Version not found for this chapter",
+        )
+    return {**_version_summary(row), "translated_text": row["translated_text"]}
+
+
+@router.post(
+    "/{book_id}/chapters/{chapter_id}/versions/{version_id}/restore",
+    response_model=BookChapterResponse,
+)
+def restore_chapter_version(
+    book_id: int,
+    chapter_id: int,
+    version_id: int,
+    payload: ChapterVersionRestoreRequest,
+    db: Annotated[sqlite3.Connection, Depends(get_db)],
+):
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        chapter = db.execute(
+            """
+            SELECT translation_status, text_version
+            FROM book_chapters
+            WHERE id = ? AND book_id = ?
+            """,
+            (chapter_id, book_id),
+        ).fetchone()
+        if chapter is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Chapter not found in this book",
+            )
+        if chapter["translation_status"] == "pending":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Đang dịch bằng AI — không thể khôi phục lúc này.",
+            )
+        current_version = int(chapter["text_version"] or 0)
+        if (
+            payload.expected_text_version is not None
+            and payload.expected_text_version != current_version
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Bản dịch đã thay đổi ở nơi khác (phiên bản {current_version}). "
+                    "Tải lại trước khi khôi phục."
+                ),
+            )
+        version = db.execute(
+            """
+            SELECT translated_text, model_id, prompt_version
+            FROM chapter_versions
+            WHERE id = ? AND chapter_id = ? AND book_id = ?
+            """,
+            (version_id, chapter_id, book_id),
+        ).fetchone()
+        if version is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Version not found for this chapter",
+            )
+        db.execute(
+            """
+            UPDATE book_chapters
+            SET translated_text = ?, translation_status = 'completed',
+                text_version = text_version + 1,
+                last_error = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND book_id = ?
+            """,
+            (version["translated_text"], chapter_id, book_id),
+        )
+        record_version(
+            db,
+            chapter_id=chapter_id,
+            book_id=book_id,
+            translated_text=version["translated_text"],
+            source="restore",
+            model_id=version["model_id"],
+            prompt_version=version["prompt_version"],
+        )
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
     updated = db.execute(
         "SELECT * FROM book_chapters WHERE id = ? AND book_id = ?",
         (chapter_id, book_id),
@@ -541,6 +934,7 @@ def translate_book_chapter(
         """
         UPDATE book_chapters
         SET translated_text = ?, translation_status = 'completed',
+            text_version = text_version + 1,
             model_id = ?, prompt_version = ?, translated_at = CURRENT_TIMESTAMP,
             last_error = NULL, updated_at = CURRENT_TIMESTAMP
         WHERE id = ? AND revision = ? AND translation_status = 'pending'
@@ -553,6 +947,16 @@ def translate_book_chapter(
             start_revision,
         ),
     )
+    if cursor.rowcount > 0:
+        record_version(
+            db,
+            chapter_id=chapter_id,
+            book_id=book_id,
+            translated_text=result.translated_text,
+            source="ai",
+            model_id=result.model_id,
+            prompt_version=result.prompt_version,
+        )
     db.commit()
     if cursor.rowcount == 0:
         raise HTTPException(
@@ -676,6 +1080,7 @@ def stream_book_chapter_translation(
                 """
                 UPDATE book_chapters
                 SET translated_text = ?, translation_status = 'completed',
+                    text_version = text_version + 1,
                     model_id = ?, prompt_version = ?, translated_at = CURRENT_TIMESTAMP,
                     prompt_eval_count = ?, prompt_eval_duration = ?, eval_count = ?,
                     eval_duration = ?, total_duration = ?, last_error = NULL,
@@ -695,6 +1100,16 @@ def stream_book_chapter_translation(
                     start_revision,
                 ),
             )
+            if cursor.rowcount > 0:
+                record_version(
+                    db,
+                    chapter_id=chapter_id,
+                    book_id=book_id,
+                    translated_text=translated_text,
+                    source="ai",
+                    model_id=service.provider.model_id,
+                    prompt_version=PROMPT_VERSION,
+                )
             db.commit()
             if cursor.rowcount == 0:
                 yield _sse_event(

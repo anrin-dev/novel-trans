@@ -1,0 +1,18 @@
+{
+  "model": "noveltrans-ft:q4_k_m",
+  "samples": 200,
+  "failures": 0,
+  "failure_rate": 0.0,
+  "term_accuracy": 0.7625,
+  "address_accuracy": 0.9333333333333333,
+  "pair_flip": 0.74,
+  "pronoun_omission": 0.065,
+  "noise_insertion": 0.035,
+  "tag_echo": 0.0,
+  "untranslated_english": 0.0,
+  "non_latin_leakage": 0.01,
+  "context_card_copy": 0.005,
+  "cjk_leakage": 0.01,
+  "sentence_count_mismatch": 0.045,
+  "human_flagged": 40
+}

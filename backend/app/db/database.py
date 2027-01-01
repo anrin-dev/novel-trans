@@ -50,6 +50,7 @@ def init_db(conn: sqlite3.Connection) -> None:
             CREATE TABLE IF NOT EXISTS books (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 title TEXT NOT NULL,
+                author TEXT NOT NULL DEFAULT '',
                 context_notes TEXT NOT NULL DEFAULT '',
                 genre TEXT NOT NULL DEFAULT 'general',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -60,6 +61,10 @@ def init_db(conn: sqlite3.Connection) -> None:
             row[1]
             for row in conn.execute("PRAGMA table_info(books)").fetchall()
         }
+        if "author" not in book_columns:
+            conn.execute(
+                "ALTER TABLE books ADD COLUMN author TEXT NOT NULL DEFAULT ''"
+            )
         if "context_notes" not in book_columns:
             conn.execute(
                 "ALTER TABLE books ADD COLUMN context_notes TEXT NOT NULL DEFAULT ''"
@@ -68,6 +73,16 @@ def init_db(conn: sqlite3.Connection) -> None:
             conn.execute(
                 "ALTER TABLE books ADD COLUMN genre TEXT NOT NULL DEFAULT 'general'"
             )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS book_covers (
+                book_id INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+                mime TEXT NOT NULL,
+                data BLOB NOT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            """
+        )
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS book_chapters (
@@ -79,6 +94,7 @@ def init_db(conn: sqlite3.Connection) -> None:
                 context_notes TEXT NOT NULL DEFAULT '',
                 translated_text TEXT,
                 revision INTEGER NOT NULL DEFAULT 0,
+                text_version INTEGER NOT NULL DEFAULT 0,
                 translation_status TEXT NOT NULL DEFAULT 'pending'
                     CHECK (translation_status IN ('pending', 'completed', 'failed')),
                 model_id TEXT,
@@ -108,6 +124,14 @@ def init_db(conn: sqlite3.Connection) -> None:
         conn.execute(
             "UPDATE book_chapters SET revision = 0 WHERE revision IS NULL"
         )
+        if "text_version" not in columns:
+            conn.execute(
+                "ALTER TABLE book_chapters "
+                "ADD COLUMN text_version INTEGER NOT NULL DEFAULT 0"
+            )
+        conn.execute(
+            "UPDATE book_chapters SET text_version = 0 WHERE text_version IS NULL"
+        )
         for column in (
             "prompt_eval_count",
             "prompt_eval_duration",
@@ -117,6 +141,69 @@ def init_db(conn: sqlite3.Connection) -> None:
         ):
             if column not in columns:
                 conn.execute(f"ALTER TABLE book_chapters ADD COLUMN {column} INTEGER")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chapter_versions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chapter_id INTEGER NOT NULL REFERENCES book_chapters(id) ON DELETE CASCADE,
+                book_id INTEGER NOT NULL,
+                translated_text TEXT NOT NULL,
+                source TEXT NOT NULL
+                    CHECK (source IN ('ai', 'manual', 'autosave', 'restore', 'legacy')),
+                model_id TEXT,
+                prompt_version TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_chapter_versions_chapter_id
+            ON chapter_versions (chapter_id, id DESC);
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO chapter_versions
+                (chapter_id, book_id, translated_text, source, model_id, prompt_version, created_at)
+            SELECT
+                c.id,
+                c.book_id,
+                c.translated_text,
+                'legacy',
+                c.model_id,
+                c.prompt_version,
+                COALESCE(c.translated_at, c.updated_at, CURRENT_TIMESTAMP)
+            FROM book_chapters AS c
+            WHERE c.translated_text IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM chapter_versions AS v WHERE v.chapter_id = c.id
+              );
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
+                avatar_mime TEXT,
+                avatar BLOB,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                expires_at TIMESTAMP NOT NULL
+            );
+            """
+        )
 
 
 def renumber_book_chapters(

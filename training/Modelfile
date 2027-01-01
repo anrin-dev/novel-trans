@@ -1,4 +1,4 @@
-FROM ./Qwen2.5-3B-Instruct.Q4_K_M.gguf
+FROM ./Sailor2-8B-Chat-noveltrans-v2.Q5_K_M.gguf
 
 TEMPLATE """
 {{- if .System }}<|im_start|>system

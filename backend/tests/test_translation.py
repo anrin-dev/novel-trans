@@ -397,6 +397,109 @@ def test_single_long_paragraph_is_split_on_sentence_boundaries():
     assert "".join(chunk_text + separator for chunk_text, separator in chunks) == source
 
 
+def test_staccato_chapter_splits_by_max_chunk_paragraphs():
+    paragraphs = [f"Short line number {i} in the scene." for i in range(1, 31)]
+    source = "\n\n".join(paragraphs)
+
+    chunks = _chunk_source_text(source)
+
+    assert len(chunks) == 3
+    assert all(len(chunk_text.split("\n\n")) <= 14 for chunk_text, _ in chunks)
+    assert "".join(chunk_text + separator for chunk_text, separator in chunks) == source
+
+
+def test_chunk_scoped_term_filtering():
+    from app.services.translation import _format_context_lines
+
+    notes = (
+        "Terminology:\n"
+        "[dia_danh] Silver District = Khu Phố Bạc\n"
+        "Thirteen tolls = Tiếng chuông thứ mười ba\n"
+        "Ash Spire = Tháp Tro"
+    )
+    _reg, lines = _format_context_lines(
+        [notes],
+        "modern_scifi",
+        source_text="The Detective walked through the Silver District at midnight.",
+    )
+    terms_line = next(line for line in lines if line.startswith("terms: "))
+    assert "Silver District = Khu Phố Bạc" in terms_line
+    assert "Thirteen tolls" not in terms_line
+    assert "Ash Spire" not in terms_line
+
+
+def test_structural_sanitizer_unwraps_narration_quotes_and_splits_merged_dialogue():
+    from app.services.translation import _sanitize_translation_output
+
+    source = 'Cynthia sighed and lowered her umbrella.\n\n"How generous."\n\n"Do not mistake courtesy for trust."'
+    bad_output = '"Cô thở dài và hạ chiếc ô xuống."\n\n"Thật hào phóng." - "Đừng nhầm lẫn lịch sự với lòng tin."'
+    cleaned = _sanitize_translation_output(source, bad_output)
+    assert cleaned == (
+        "Cô thở dài và hạ chiếc ô xuống.\n\n"
+        '"Thật hào phóng."\n\n'
+        '"Đừng nhầm lẫn lịch sự với lòng tin."'
+    )
+
+
+def test_sync_chunk_retries_per_paragraph_when_paragraphs_collapse():
+    calls = []
+
+    class CollapsingProvider:
+        model_id = "local/collapse-test"
+
+        def translate(self, system_prompt, user_prompt):
+            src = user_prompt.split("<source>\n", 1)[1].split("\n</source>", 1)[0]
+            calls.append(src)
+            # First multi-paragraph call collapses 4 paragraphs into 1
+            if "\n\n" in src:
+                return "Chỉ còn một đoạn bị nuốt."
+            return f"Dịch[{src}]"
+
+    source = (
+        "This is the first complete prose paragraph in the scene.\n\n"
+        "This is the second complete prose paragraph in the scene.\n\n"
+        "This is the third complete prose paragraph in the scene.\n\n"
+        "This is the fourth complete prose paragraph in the scene."
+    )
+    result = TranslationService(provider=CollapsingProvider()).translate(
+        book_id=1,
+        chapter_number=1,
+        source_text=source,
+    )
+    assert len(calls) == 5  # 1 chunk call + 4 single-paragraph retries
+    assert result.translated_text == (
+        "Dịch[This is the first complete prose paragraph in the scene.]\n\n"
+        "Dịch[This is the second complete prose paragraph in the scene.]\n\n"
+        "Dịch[This is the third complete prose paragraph in the scene.]\n\n"
+        "Dịch[This is the fourth complete prose paragraph in the scene.]"
+    )
+
+
+def test_sanitizer_strips_mid_chapter_dich_labels():
+    from app.services.translation import _sanitize_translation_output
+
+    source = "Eight.\n\nNine.\n\nTen.\n\nEleven.\n\nTwelve."
+    output = "Tám. Chín.\n\nDịch:\n\nMười. Mười một.\n\nBản dịch:\nMười hai."
+    cleaned = _sanitize_translation_output(source, output)
+    assert "Dịch:" not in cleaned
+    assert "Bản dịch:" not in cleaned
+    assert "Tám. Chín." in cleaned
+    assert "Mười hai." in cleaned
+
+
+def test_sanitizer_strips_invented_numbered_list_unless_in_source():
+    from app.services.translation import _sanitize_translation_output
+
+    prose_source = "A bell rang.\n\nOne.\n\nTwo.\n\nThree."
+    invented = "Một tiếng chuông vang lên.\n\n1. Một.\n2. Hai.\n3. Ba."
+    cleaned = _sanitize_translation_output(prose_source, invented)
+    assert cleaned == "Một tiếng chuông vang lên.\n\nMột.\nHai.\nBa."
+
+    real_list_source = "1. First rule.\n2. Second rule."
+    real_list_out = "1. Quy tắc một.\n2. Quy tắc hai."
+    assert _sanitize_translation_output(real_list_source, real_list_out) == real_list_out
+
+
 def test_long_chapter_uses_paragraph_chunks_and_sliding_context_consistently():
     paragraphs = ["A" * 900, "B" * 900, "C" * 900]
 
@@ -459,8 +562,14 @@ def test_long_chapter_uses_paragraph_chunks_and_sliding_context_consistently():
     assert "Keep names fixed." in sync_provider.prompts[1]
     assert "Use cô ấy." in sync_provider.prompts[1]
     assert (
-        "previous: Bản dịch một.\n\nBản dịch hai."
+        "previous: Bản dịch một. Bản dịch hai."
     ) in sync_provider.prompts[1]
+    prev_line = next(
+        line
+        for line in sync_provider.prompts[1].splitlines()
+        if line.startswith("previous: ")
+    )
+    assert "\n" not in prev_line
 
 
 def test_sync_chunk_failure_preserves_existing_translation(test_db):

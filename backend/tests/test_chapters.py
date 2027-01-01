@@ -4,7 +4,13 @@ from pydantic import ValidationError
 
 from app.api.chapters import create_chapter
 from app.api.chapters import router as chapters_router
-from app.api.books import create_book, create_book_chapter, delete_book_chapter
+from app.api.books import (
+    create_book,
+    create_book_chapter,
+    delete_book,
+    delete_book_chapter,
+    list_books,
+)
 from app.db.database import get_db_connection
 from app.schemas.books import BookChapterCreate, BookCreate
 from app.main import app
@@ -214,3 +220,52 @@ def test_insert_book_chapter_rejects_out_of_range_without_renumbering(test_db):
         (book["id"],),
     ).fetchone()
     assert (row["id"], row["chapter_number"]) == (chapter["id"], 1)
+
+
+def test_list_books_reports_completed_chapter_count(test_db):
+    book = create_book(BookCreate(title="Progress Novel"), db=test_db)
+    ch1 = create_book_chapter(
+        book_id=book["id"],
+        payload=BookChapterCreate(chapter_number=1, title="Ch 1", source_text="Hello"),
+        db=test_db,
+    )
+    create_book_chapter(
+        book_id=book["id"],
+        payload=BookChapterCreate(chapter_number=2, title="Ch 2", source_text="World"),
+        db=test_db,
+    )
+    test_db.execute(
+        "UPDATE book_chapters SET translated_text = 'Xin chào', translation_status = 'completed' WHERE id = ?",
+        (ch1["id"],),
+    )
+    test_db.commit()
+
+    books = list_books(db=test_db)
+    assert len(books) == 1
+    assert books[0]["chapter_count"] == 2
+    assert books[0]["completed_chapter_count"] == 1
+    assert books[0]["translation_status"] == "in_progress"
+
+
+def test_delete_book_removes_book_and_chapters(test_db):
+    book = create_book(BookCreate(title="Temp Novel"), db=test_db)
+    create_book_chapter(
+        book_id=book["id"],
+        payload=BookChapterCreate(chapter_number=1, title="Ch 1", source_text="Hello"),
+        db=test_db,
+    )
+
+    response = delete_book(book_id=book["id"], db=test_db)
+    assert response.status_code == 204
+    assert list_books(db=test_db) == []
+    assert (
+        test_db.execute(
+            "SELECT COUNT(*) FROM book_chapters WHERE book_id = ?",
+            (book["id"],),
+        ).fetchone()[0]
+        == 0
+    )
+
+    with pytest.raises(HTTPException) as error:
+        delete_book(book_id=book["id"], db=test_db)
+    assert error.value.status_code == 404

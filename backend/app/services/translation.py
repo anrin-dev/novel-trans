@@ -25,7 +25,16 @@ from app.services.translation_provider import (
 
 PROMPT_VERSION = "novel-translation-v13"
 TARGET_CHUNK_CHARS = 2_000
+SOFT_CHUNK_PARAGRAPHS = 10
+MAX_CHUNK_PARAGRAPHS = 14
 _PARAGRAPH_BREAK = re.compile(r"((?:\r?\n[ \t]*){2,})")
+_NUMBERED_LIST_LINE_RE = re.compile(r"(?m)^[ \t]*\d{1,2}\.[ \t]+")
+_INVENTED_LABEL_LINE_RE = re.compile(
+    r"(?im)^[ \t]*(?:bản\s+dịch|dịch|translation)[ \t]*:[ \t]*\r?\n?"
+)
+_MERGED_DIALOGUE_DASH_RE = re.compile(r'(["”])[ \t]*[-–—][ \t]*(["“])')
+_INTERIOR_QUOTE_PAIR_RE = re.compile(r'["”][^"“”]+["“]')
+_MAX_PREVIOUS_CONTEXT_CHARS = 220
 _MAX_INVENTED_HEADING_CHARS = 80
 _ENVELOPE_TAG_RE = re.compile(r"</?(?:context|source)\b[^>]*>", re.IGNORECASE)
 _STRUCTURED_SECTION_MAP = {
@@ -37,6 +46,11 @@ _STRUCTURED_SECTION_MAP = {
     "terms": "terms",
 }
 _FREEFORM_SECTION_HEADERS = {"relationships", "gender", "other"}
+_TERM_CAT_PREFIX_RE = re.compile(r"^\[[a-z0-9_-]+\]\s*", re.IGNORECASE)
+
+
+def _strip_term_category(text: str) -> str:
+    return _TERM_CAT_PREFIX_RE.sub("", text).strip()
 
 
 def _sanitize_context_text(text: str) -> str:
@@ -44,7 +58,24 @@ def _sanitize_context_text(text: str) -> str:
     return _ENVELOPE_TAG_RE.sub("", text)
 
 
-def _format_context_lines(notes: list[str], default_register: str) -> tuple[str, list[str]]:
+def _term_matches_source(term_entry: str, source_text: str) -> bool:
+    if "=" not in term_entry:
+        return True
+    src = term_entry.split("=", 1)[0].strip()
+    if not src:
+        return False
+    if re.search(rf"(?<!\w){re.escape(src)}(?!\w)", source_text, re.IGNORECASE):
+        return True
+    if any(not ch.isalnum() and not ch.isspace() for ch in src):
+        return src.casefold() in source_text.casefold()
+    return False
+
+
+def _format_context_lines(
+    notes: list[str],
+    default_register: str,
+    source_text: str | None = None,
+) -> tuple[str, list[str]]:
     register = default_register
     characters: list[str] = []
     addresses: list[str] = []
@@ -73,7 +104,7 @@ def _format_context_lines(notes: list[str], default_register: str) -> tuple[str,
                         elif mapped == "address":
                             addresses.append(rest)
                         elif mapped == "terms":
-                            terms.append(rest)
+                            terms.append(_strip_term_category(rest))
                     continue
                 if key in _FREEFORM_SECTION_HEADERS:
                     current_section = None
@@ -86,7 +117,7 @@ def _format_context_lines(notes: list[str], default_register: str) -> tuple[str,
             elif current_section == "address":
                 addresses.append(stripped.lstrip("-*• ").strip())
             elif current_section == "terms":
-                terms.append(stripped.lstrip("-*• ").strip())
+                terms.append(_strip_term_category(stripped.lstrip("-*• ").strip()))
             else:
                 other_lines.append(stripped)
 
@@ -95,6 +126,8 @@ def _format_context_lines(notes: list[str], default_register: str) -> tuple[str,
         lines.append("characters: " + ", ".join(characters))
     if addresses:
         lines.append("address: " + "; ".join(addresses))
+    if source_text is not None and terms:
+        terms = [t for t in terms if _term_matches_source(t, source_text)]
     if terms:
         lines.append("terms: " + ", ".join(terms))
     if other_lines:
@@ -195,6 +228,42 @@ class TranslationService:
             )
             if not translated_chunk:
                 raise TranslationProviderError("The provider returned an empty translation")
+            translated_chunk = _sanitize_translation_output(chunk_text, translated_chunk)
+            src_paras = [
+                p.strip()
+                for p in _PARAGRAPH_BREAK.split(chunk_text)[::2]
+                if p.strip()
+            ]
+            out_paras = [
+                p.strip()
+                for p in _PARAGRAPH_BREAK.split(translated_chunk)[::2]
+                if p.strip()
+            ]
+            if (
+                len(src_paras) >= 2
+                and len(out_paras) < max(1, len(src_paras) - 1)
+                and min(len(p) for p in src_paras) >= 35
+            ):
+                local_prior = list(prior_translations)
+                retried_paras = []
+                for single_para in src_paras:
+                    single_prompt = self._build_prompt(
+                        book_id,
+                        chapter_number,
+                        single_para,
+                        manual_notes,
+                        book_notes,
+                        _last_translated_paragraphs(local_prior),
+                    )
+                    single_out = _sanitize_markdown_bold(
+                        self.provider.translate(self.system_prompt, single_prompt).strip()
+                    )
+                    if single_out:
+                        single_out = _sanitize_translation_output(single_para, single_out)
+                        retried_paras.append(single_out)
+                        local_prior.append(single_out)
+                if retried_paras:
+                    translated_chunk = "\n\n".join(retried_paras)
             translated_parts.append(translated_chunk)
             prior_translations.append(translated_chunk)
             if separator_after:
@@ -301,7 +370,9 @@ class TranslationService:
             )
             if not translated_chunk:
                 raise TranslationProviderError("The provider returned an empty translation")
-            prior_translations.append(translated_chunk)
+            prior_translations.append(
+                _INVENTED_LABEL_LINE_RE.sub("", translated_chunk).strip()
+            )
             if separator_after:
                 cleaned_separator = markdown_sanitizer.feed(separator_after)
                 if cleaned_separator:
@@ -352,7 +423,11 @@ class TranslationService:
             else "modern_scifi"
         )
         notes = [note for note in (composed.book_notes, composed.chapter_notes) if note]
-        register, context_lines = _format_context_lines(notes, default_register)
+        register, context_lines = _format_context_lines(
+            notes,
+            default_register,
+            source_text=source_text,
+        )
         return build_context_prompt(
             source_text,
             register=register,
@@ -425,6 +500,11 @@ def extract_chapter_context(
     return result
 
 
+def _is_dialogue_paragraph(paragraph: str) -> bool:
+    stripped = paragraph.lstrip()
+    return stripped.startswith(('"', "“", "”", "—"))
+
+
 def _chunk_source_text(source_text: str) -> list[tuple[str, str]]:
     parts = _PARAGRAPH_BREAK.split(source_text)
     paragraphs = parts[::2]
@@ -448,14 +528,27 @@ def _chunk_source_text(source_text: str) -> list[tuple[str, str]]:
 
     chunks = []
     current = expanded_paragraphs[0]
+    prev_paragraph = expanded_paragraphs[0]
+    current_paragraphs = 1
 
     for index, paragraph in enumerate(expanded_paragraphs[1:]):
         separator = expanded_separators[index]
-        if current and len(current) + len(separator) + len(paragraph) > TARGET_CHUNK_CHARS:
+        exceeds_chars = len(current) + len(separator) + len(paragraph) > TARGET_CHUNK_CHARS
+        exceeds_paragraphs = current_paragraphs >= MAX_CHUNK_PARAGRAPHS
+        clean_narration_break = (
+            current_paragraphs >= SOFT_CHUNK_PARAGRAPHS
+            and len(paragraph.strip()) >= 30
+            and not _is_dialogue_paragraph(paragraph)
+            and not _is_dialogue_paragraph(prev_paragraph)
+        )
+        if current and (exceeds_chars or exceeds_paragraphs or clean_narration_break):
             chunks.append((current, separator))
             current = paragraph
+            current_paragraphs = 1
         else:
             current += separator + paragraph
+            current_paragraphs += 1
+        prev_paragraph = paragraph
 
     chunks.append((current, ""))
     return chunks
@@ -513,12 +606,25 @@ def _split_on_word_boundaries(text: str) -> list[str]:
 def _last_translated_paragraphs(translated_parts: list[str]) -> str:
     if not translated_parts:
         return ""
+    cleaned_full = _INVENTED_LABEL_LINE_RE.sub("", "".join(translated_parts))
     paragraphs = [
         paragraph.strip()
-        for paragraph in _PARAGRAPH_BREAK.split("".join(translated_parts))[::2]
+        for paragraph in _PARAGRAPH_BREAK.split(cleaned_full)[::2]
         if paragraph.strip()
     ]
-    return "\n\n".join(paragraphs[-2:])
+    if not paragraphs:
+        return ""
+    merged = " ".join(" ".join(paragraphs[-2:]).split())
+    if len(merged) <= _MAX_PREVIOUS_CONTEXT_CHARS:
+        return merged
+    tail = merged[-_MAX_PREVIOUS_CONTEXT_CHARS:]
+    sentence_cut = re.search(r"[.!?…][ \t]+", tail)
+    if sentence_cut and sentence_cut.end() < len(tail) - 20:
+        return tail[sentence_cut.end() :].strip()
+    space_cut = tail.find(" ")
+    if space_cut != -1 and space_cut < len(tail) - 20:
+        return tail[space_cut + 1 :].strip()
+    return tail.strip()
 
 
 def _combine_metrics(metrics: list[TranslationMetrics]) -> TranslationMetrics | None:
@@ -541,6 +647,57 @@ def _combine_metrics(metrics: list[TranslationMetrics]) -> TranslationMetrics | 
 
 def _sanitize_markdown_bold(text: str) -> str:
     return text.replace("**", "")
+
+
+def _sanitize_paragraph_structure(source_text: str, translated_text: str) -> str:
+    src_paras = [
+        p.strip()
+        for p in _PARAGRAPH_BREAK.split(source_text)[::2]
+        if p.strip()
+    ]
+    out_paras = [
+        p.strip()
+        for p in _PARAGRAPH_BREAK.split(translated_text)[::2]
+        if p.strip()
+    ]
+    if not src_paras or not out_paras:
+        return translated_text
+
+    # Rule B: split merged dialogue turns like `"..." - "..."` when source didn't merge them
+    if (
+        len(out_paras) < len(src_paras)
+        and _MERGED_DIALOGUE_DASH_RE.search(source_text) is None
+    ):
+        split_text = _MERGED_DIALOGUE_DASH_RE.sub(r"\1\n\n\2", translated_text)
+        if split_text != translated_text:
+            translated_text = split_text
+            out_paras = [
+                p.strip()
+                for p in _PARAGRAPH_BREAK.split(translated_text)[::2]
+                if p.strip()
+            ]
+
+    # Rule A: unwrap invented enclosing quotes on pure narration paragraphs
+    if len(src_paras) == len(out_paras):
+        rebuilt: list[str] = []
+        changed = False
+        for sp, op in zip(src_paras, out_paras):
+            sp_has_quote = any(q in sp for q in ('"', "“", "”"))
+            if (
+                not sp_has_quote
+                and len(op) >= 2
+                and op[0] in ('"', "“")
+                and op[-1] in ('"', "”")
+                and _INTERIOR_QUOTE_PAIR_RE.search(op[1:-1]) is None
+            ):
+                rebuilt.append(op[1:-1].strip())
+                changed = True
+            else:
+                rebuilt.append(op)
+        if changed:
+            return "\n\n".join(rebuilt)
+
+    return translated_text
 
 
 def _sanitize_translation_output(source_text: str, translated_text: str) -> str:
@@ -587,6 +744,18 @@ def _sanitize_translation_output(source_text: str, translated_text: str) -> str:
     )
     if parenthetical_suffix and not source_ends_parenthetical:
         translated_text = trimmed_translation[: -len(parenthetical_suffix)].rstrip()
+
+    if (
+        _NUMBERED_LIST_LINE_RE.search(source_text) is None
+        and len(_NUMBERED_LIST_LINE_RE.findall(translated_text)) >= 2
+    ):
+        translated_text = _NUMBERED_LIST_LINE_RE.sub("", translated_text)
+
+    if _INVENTED_LABEL_LINE_RE.search(source_text) is None:
+        translated_text = _INVENTED_LABEL_LINE_RE.sub("", translated_text)
+        translated_text = re.sub(r"\n{3,}", "\n\n", translated_text).strip()
+
+    translated_text = _sanitize_paragraph_structure(source_text, translated_text)
 
     return translated_text
 
