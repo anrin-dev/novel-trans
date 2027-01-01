@@ -1,6 +1,6 @@
-# NovelTrans
+# TransWeave
 
-NovelTrans is a local-first English-to-Vietnamese literary translation workspace.
+TransWeave is a local-first English-to-Vietnamese literary translation workspace.
 It manages books and chapters, streams chapter translations from Ollama, and
 uses user-authored or hybrid-extracted context notes for names, relationships, gender, forms of
 address, terminology (6 categories + interactive SVG pronoun graph), and other
@@ -16,7 +16,7 @@ chapter. The UI provides a read-only effective-context preview before translatio
 - Python 3.12+
 - Node.js 22+
 - [Ollama](https://ollama.com/) with the final fine-tuned model
-  `noveltrans-sailor2-8b-v2:q5_k_m` (built from `sail/Sailor2-8B-Chat`, Apache 2.0;
+  `transweave-sailor2-8b-v2:q5_k_m` (built from `sail/Sailor2-8B-Chat`, Apache 2.0;
   weights stored outside git in `C:\NovelTrans\models\sailor2_8b_v2\`).
 
 ## Start the application
@@ -25,7 +25,7 @@ chapter. The UI provides a read-only effective-context preview before translatio
 
    ```powershell
    cd C:\NovelTrans\models\sailor2_8b_v2
-   ollama create noveltrans-sailor2-8b-v2:q5_k_m -f Modelfile
+   ollama create transweave-sailor2-8b-v2:q5_k_m -f Modelfile
    ```
 
 2. Configure the backend if needed. The backend reads the project-root `.env`
@@ -34,7 +34,7 @@ chapter. The UI provides a read-only effective-context preview before translatio
    The defaults are:
 
    ```dotenv
-   OLLAMA_MODEL=noveltrans-sailor2-8b-v2:q5_k_m
+   OLLAMA_MODEL=transweave-sailor2-8b-v2:q5_k_m
    OLLAMA_CONTEXT_TOKENS=8192
    OLLAMA_TEMPERATURE=0
    OLLAMA_BASE_URL=http://127.0.0.1:11434
@@ -48,7 +48,7 @@ chapter. The UI provides a read-only effective-context preview before translatio
    Each value can instead be set in the backend process environment. The context
    size and temperature are sent as `options.num_ctx` and
    `options.temperature`. Ollama retains its automatic CPU/GPU offloading;
-   NovelTrans does not force full GPU residency.
+   TransWeave does not force full GPU residency.
 
 3. Start FastAPI from `backend/`:
 
@@ -94,7 +94,7 @@ The current system prompt is `novel-translation-v13` (shared canonical `<context
 format from `backend/app/services/context.py`, matching QLoRA training character-for-character).
 Chunking uses `SOFT_CHUNK_PARAGRAPHS = 10`, `MAX_CHUNK_PARAGRAPHS = 14`, single-line
 `previous:` continuity (≤ 220 chars), chunk-scoped term filtering, and structural sanitizers.
-The final official model is `noveltrans-sailor2-8b-v2:q5_k_m` at `temperature = 0`.
+The final official model is `transweave-sailor2-8b-v2:q5_k_m` at `temperature = 0`.
 See [`experiments/frozen_test/THESIS_FINAL_METRICS.md`](experiments/frozen_test/THESIS_FINAL_METRICS.md)
 for the frozen 5-model benchmark, McNemar tests, real chapter evaluation, and known limitations.
 

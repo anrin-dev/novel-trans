@@ -65,8 +65,8 @@ export function ReaderView({
           translate="no"
           type="button"
         >
-          <span className="nt-wordmark-dark">novel</span>
-          <span className="nt-wordmark-accent">trans.</span>
+          <span className="nt-wordmark-dark">trans</span>
+          <span className="nt-wordmark-accent">weave.</span>
         </button>
 
         <div className="nt-reader-crumb">

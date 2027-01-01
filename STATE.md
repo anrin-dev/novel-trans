@@ -1,5 +1,5 @@
-# Project state (FINAL — ready for thesis report)
-- **Model chính thức cuối cùng:** `noveltrans-sailor2-8b-v2:q5_k_m` (**`sail/Sailor2-8B-Chat`**, Apache 2.0, QLoRA `r=16, alpha=32`, Attention-only `q,k,v,o`, `lr=3e-5`, `neftune=5.0`, `MAX_SEQ_LEN=2048`, `Q5_K_M` ~6.1 GB) — lưu tại `C:\NovelTrans\models\sailor2_8b_v2\`.
+# Project state — TransWeave (FINAL — ready for thesis report)
+- **Model chính thức cuối cùng:** `transweave-sailor2-8b-v2:q5_k_m` (alias của `noveltrans-sailor2-8b-v2:q5_k_m`, **`sail/Sailor2-8B-Chat`**, Apache 2.0, QLoRA `r=16, alpha=32`, Attention-only `q,k,v,o`, `lr=3e-5`, `neftune=5.0`, `MAX_SEQ_LEN=2048`, `Q5_K_M` ~6.1 GB) — lưu tại `C:\NovelTrans\models\sailor2_8b_v2\`.
 - **Dữ liệu sạch & đóng băng:** `data/train/train_v2.jsonl` (1,000 mẫu: 500 `classic_fantasy` / 500 `modern_scifi`), `data/train/val_v2.jsonl` (94 mẫu), `data/train/phase4_v2/`; bản v1 (`720/70`, `phase4/`) được giữ nguyên đối chứng; `data/eval/` gồm `test_pairs_untagged.jsonl` (200), `test_pairs_tagged.jsonl` (200), `test_chapters.jsonl` (20 chunk), `baseline30.jsonl` (30).
 - **Kết quả chính thức (single source of truth):** `experiments/frozen_test/THESIS_FINAL_METRICS.md`.
   - **400 mẫu đóng băng (`Untagged` & `Tagged`):** `Sailor2-8B v2` đạt **100.0% thuật ngữ**, **98.8% xưng hô**, **98.0% đảo cặp (Pair Flip)** ở cả hai chế độ; **0%** `tag_echo`, `cjk`, `untranslated_english`, `noise_insertion`, `failures`.

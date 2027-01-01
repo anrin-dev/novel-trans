@@ -133,7 +133,7 @@ export function NewProjectView({
             : "Bắt đầu một câu chuyện mới"}
         </h1>
         <p className="nt-muted-sub">
-          Chọn cách đưa bản gốc vào NovelTrans. Bạn có thể quét ngữ cảnh trước
+          Chọn cách đưa bản gốc vào TransWeave. Bạn có thể quét ngữ cảnh trước
           hoặc sau khi nhập.
         </p>
       </div>

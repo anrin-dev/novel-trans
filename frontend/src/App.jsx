@@ -149,7 +149,7 @@ function App() {
   const [restoringVersion, setRestoringVersion] = useState(false);
 
   // Runtime & feedback
-  const [runtimeModel, setRuntimeModel] = useState("noveltrans-ft-v2:q4_k_m");
+  const [runtimeModel, setRuntimeModel] = useState("transweave-sailor2-8b-v2:q5_k_m");
   const [runtimeProvider, setRuntimeProvider] = useState("ollama");
   const [healthStatus, setHealthStatus] = useState("checking");
   const [loadingBooks, setLoadingBooks] = useState(false);
@@ -1775,8 +1775,8 @@ function App() {
             translate="no"
             type="button"
           >
-            <span className="nt-wordmark-dark">novel</span>
-            <span className="nt-wordmark-accent">trans.</span>
+            <span className="nt-wordmark-dark">trans</span>
+            <span className="nt-wordmark-accent">weave.</span>
           </button>
         </div>
 

@@ -21,8 +21,8 @@ export function LandingView({
             translate="no"
             type="button"
           >
-            <span className="nt-wordmark-dark">novel</span>
-            <span className="nt-wordmark-accent">trans.</span>
+            <span className="nt-wordmark-dark">trans</span>
+            <span className="nt-wordmark-accent">weave.</span>
           </button>
 
           <nav className="nt-landing-links" aria-label="Điều hướng giới thiệu">
@@ -197,7 +197,7 @@ export function LandingView({
           <div className="nt-section-intro" id="nt-workflow">
             <h2>Một bản dịch tốt bắt đầu từ ngữ cảnh tốt.</h2>
             <p>
-              Không chỉ chuyển ngữ từng câu. NovelTrans giúp bạn duy trì tính
+              Không chỉ chuyển ngữ từng câu. TransWeave giúp bạn duy trì tính
               nhất quán của cả câu chuyện.
             </p>
           </div>

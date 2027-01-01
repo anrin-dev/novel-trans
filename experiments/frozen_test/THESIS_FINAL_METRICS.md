@@ -1,6 +1,6 @@
-# NovelTrans — Bộ số liệu chuẩn cuối cùng cho báo cáo khóa luận
+# TransWeave — Bộ số liệu chuẩn cuối cùng cho báo cáo khóa luận
 
-> Tài liệu **single source of truth** được sinh tự động trực tiếp từ các file JSON đã đóng băng trong `experiments/frozen_test/` (không gõ tay số liệu).
+> Tài liệu **single source of truth** được sinh tự động trực tiếp từ các file JSON đã đóng băng trong `experiments/frozen_test/` (không gõ tay số liệu). Tên thương hiệu chính thức hiện tại là **TransWeave** (alias triển khai Ollama: `transweave-sailor2-8b-v2:q5_k_m`); các tên file/ID benchmark lịch sử giữ nguyên hậu tố `noveltrans-*` để bảo toàn tính tái lập.
 
 ## 1. Kiểm kê dữ liệu chính thức & chứng nhận chống rò rỉ
 

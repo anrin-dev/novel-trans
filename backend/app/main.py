@@ -11,7 +11,7 @@ from app.core.config import configured_model_id, cors_origins, inference_provide
 
 load_environment()
 
-app = FastAPI(title="Novel Translation Support System")
+app = FastAPI(title="TransWeave — Novel Translation Support System")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins(),

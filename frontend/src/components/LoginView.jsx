@@ -25,8 +25,8 @@ export function LoginView({ onLogin, runtimeModel }) {
     <div className="nt-auth-screen">
       <div className="nt-card nt-auth-card">
         <div className="nt-auth-brand" translate="no">
-          <span className="nt-wordmark-dark">novel</span>
-          <span className="nt-wordmark-accent">trans.</span>
+          <span className="nt-wordmark-dark">trans</span>
+          <span className="nt-wordmark-accent">weave.</span>
         </div>
 
         <h1 className="nt-serif-h2">Đăng nhập không gian dịch</h1>

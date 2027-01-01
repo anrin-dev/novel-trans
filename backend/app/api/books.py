@@ -832,7 +832,7 @@ def export_book_translation(
     if chapter_id is not None:
         filename += f"-chapter-{rows[0]['chapter_number']}"
     download_name = f"{filename}.{file_format}"
-    fallback_name = f"noveltrans-book-{book_id}"
+    fallback_name = f"transweave-book-{book_id}"
     if chapter_id is not None:
         fallback_name += f"-chapter-{rows[0]['chapter_number']}"
     headers = {

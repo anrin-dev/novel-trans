@@ -19,7 +19,7 @@
 ```powershell
 # Register the final model stored in C:\NovelTrans\models\sailor2_8b_v2\
 cd C:\NovelTrans\models\sailor2_8b_v2
-ollama create noveltrans-sailor2-8b-v2:q5_k_m -f Modelfile
+ollama create transweave-sailor2-8b-v2:q5_k_m -f Modelfile
 ```
 
 Legacy phase 0–3 notebooks/scripts are archived in `C:\NovelTrans\cleanup_backup\final_cleanup_2027-01-01\training_legacy\`.

@@ -362,7 +362,7 @@ export function LibraryView({
                             aria-hidden="true"
                           />
                           <span className="nt-cover-brand" translate="no">
-                            NOVELTRANS
+                            TRANSWEAVE
                           </span>
                           <strong className="nt-cover-name">{book.title}</strong>
                         </>

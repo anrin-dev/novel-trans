@@ -1,4 +1,4 @@
-"""Reset the local NovelTrans account so a forgotten password can be replaced.
+"""Reset the local TransWeave account so a forgotten password can be replaced.
 
 Run from the repository root or backend directory:
     python backend/scripts/reset_local_account.py
@@ -26,7 +26,7 @@ def main() -> None:
         conn.close()
     print(
         f"Đã xóa {deleted_users} tài khoản cục bộ và toàn bộ phiên đăng nhập. "
-        "Bạn có thể mở lại NovelTrans và tạo tài khoản mới trong mục Cài đặt."
+        "Bạn có thể mở lại TransWeave và tạo tài khoản mới trong mục Cài đặt."
     )
 
 
